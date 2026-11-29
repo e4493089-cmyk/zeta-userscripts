@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta KakaoTalk Theme
 // @namespace    zeta-kakaotalk-theme
-// @version      3.50.109
+// @version      3.50.110
 // @description  Zeta 카카오톡 테마 (일기, 엔딩, 선택지, 신고, 수정 UI, 대화 프로필 및 인스타그램풍 제타그램)
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -37,398 +37,16 @@
  * - kt-* 클래스의 추가/제거 순서도 화면 상태에 영향을 줄 수 있다.
  */
 
-// Independent of DOM readiness and theme initialization; never reads chat contents.
-(function installEarlyThemeDiagnostics() {
-  'use strict';
-  if (window.__ktEarlyDiagnostics) return;
-  const frameOrigin='https://frame.pingpong.ai', hostOrigin='https://zeta-ai.io';
-  const isFrame=location.origin===frameOrigin, type='zeta-theme-report-v1';
-  const early=window.__ktEarlyDiagnostics={started:performance.now(),rootAtStart:!!document.documentElement,
-    received:0,sent:0,messageErrors:0,themeErrors:0,otherErrors:0,loads:0,self:'pending',lastError:'none'};
-  const state=window.__ktReportState ||= {phase:'script-start',applyCount:0,errorCount:0,errorType:'none',errorStage:'none',stages:['script-start']};
-  const frames=new WeakMap(); early.frames=frames;
-  const tracked=new WeakSet();
-  const watch=()=>document.querySelectorAll('iframe').forEach(frame=>{
-    if(tracked.has(frame))return;tracked.add(frame);
-    frame.addEventListener('load',()=>{early.loads++;if(frame.contentWindow)frames.delete(frame.contentWindow);});
-  });
-  if(!isFrame){watch();new MutationObserver(records=>{
-    if(records.some(record=>[...record.addedNodes].some(node=>node.nodeType===1&&(node.tagName==='IFRAME'||node.querySelector?.('iframe')))))watch();
-  }).observe(document,{childList:true,subtree:true});}
-  const snapshot=()=>({themeVersion:'3.50.109',diagnosticVersion:'3',executionContext:isFrame?'chat-frame':'host',
-    initializationStatus:state.phase,applyCount:String(state.applyCount),errorCount:String(state.errorCount),
-    errorType:state.errorType,errorStage:state.errorStage,documentState:document.readyState,
-    visibilityState:document.visibilityState,lifecycleStatus:state.lifecycle||'initial',
-    cspScriptCount:String(state.cspScriptCount||0),cspStyleCount:String(state.cspStyleCount||0),
-    styleStatus:document.getElementById('zeta-custom-theme-style')||document.getElementById('zeta-kakaotalk-theme-style')?'present':'missing',
-    themeActive:document.documentElement?.classList.contains('kt-chat-theme-active')?'yes':'no',
-    stageHistory:((state.stages||[]).join('/').slice(-100)+'/root-'+(early.rootAtStart?'present':'waiting')+'/rx-'+early.received+'/tx-'+early.sent+'/msgerr-'+early.messageErrors)});
-  early.snapshot=snapshot;
-  const send=(action,id)=>{
-    try{parent.postMessage({type,action,id,report:snapshot()},hostOrigin);early.sent++;}
-    catch{early.lastError='postMessage-error';}
-  };
-  early.announce=()=>{if(isFrame)send('early');};
-  window.addEventListener('message',event=>{
-    if(event.data?.type!==type)return;
-    if(event.source===window&&event.origin===location.origin&&event.data.action==='self')early.self='received';
-    if(isFrame){
-      if(event.origin===hostOrigin&&event.source===parent&&event.data.action==='probe'&&typeof event.data.id==='string'){
-        early.received++;send('ack',event.data.id);
-      }
-    }else if(event.origin===frameOrigin&&['early','ack'].includes(event.data.action)){
-      const frame=[...document.querySelectorAll('iframe')].find(f=>f.contentWindow===event.source);
-      if(!frame)return;
-      let src;try{src=new URL(frame.src);}catch{return;}
-      if(src.origin!==frameOrigin)return;
-      const previous=frames.get(event.source);
-      frames.set(event.source,{report:event.data.report,at:performance.now(),src:frame.src,
-        count:(previous?.count||0)+1,action:event.data.action,id:event.data.id});
-    }
-  });
-  window.addEventListener('messageerror',()=>{early.messageErrors++;});
-  window.addEventListener('unhandledrejection',()=>{early.otherErrors++;});
-  window.addEventListener('error',event=>{
-    // Attribute only recognizable theme sources; unrelated site failures are counted separately.
-    if(!/zeta-kakaotalk-theme|zeta-custom-theme/.test(event.filename||'')){early.otherErrors++;return;}
-    early.themeErrors++;
-    state.errorCount++;
-    state.errorType=['TypeError','ReferenceError','SyntaxError','RangeError','SecurityError'].includes(event.error?.name)?event.error.name:'Error';
-    state.errorStage='uncaught-'+state.phase;
-    early.announce();
-  });
-  try{window.postMessage({type,action:'self'},location.origin);}catch{early.self='send-error';}
-  early.announce();
-})();
-
 (function bootTheme() {
   'use strict';
-  if (!document.documentElement) { window.__ktReportState.phase='waiting-for-root'; setTimeout(bootTheme, 10); return; }
+  if (!document.documentElement) { setTimeout(bootTheme, 10); return; }
 
   const sceneFrame = location.origin === 'https://frame.pingpong.ai';
 
 
-function detectScriptManager() {
-  const known = {stay:'Stay',userscripts:'Userscripts',tampermonkey:'Tampermonkey',violentmonkey:'Violentmonkey',greasemonkey:'Greasemonkey'};
-  for (const read of [
-    () => typeof GM_info !== 'undefined' ? GM_info.scriptHandler : null,
-    () => typeof GM !== 'undefined' ? GM.info?.scriptHandler : null,
-    () => window.__ktScriptManagerHint
-  ]) {
-    try {
-      const value = read();
-      if (typeof value === 'string' && known[value.trim().toLowerCase()]) return known[value.trim().toLowerCase()];
-    } catch {}
-  }
-  return null;
-}
-
-function installThemeReports() {
-  const endpoint = 'https://zeta-reports.softbridge.workers.dev/report';
-  const frameOrigin = 'https://frame.pingpong.ai';
-  const hostOrigin = 'https://zeta-ai.io';
-  const version = '3.50.109';
-  const messageType = 'zeta-theme-report-v1';
-  const state = window.__ktReportState ||= {phase:'booting', applyCount:0, errorCount:0, errorType:'none', errorStage:'none'};
-  state.stages ||= ['script-start'];
-  const early=window.__ktEarlyDiagnostics;
-  state.cspScriptCount ||= 0; state.cspStyleCount ||= 0;
-  state.lifecycle ||= 'initial';
-  const mark = phase => {
-    state.phase = phase;
-    if (!state.stages.includes(phase)) state.stages.push(phase);
-    if (state.stages.length > 12) state.stages.shift();
-    if(phase!=='applying'&&(phase!=='applied'||!state.applyCount))early?.announce();
-  };
-  window.__ktReportMark = mark;
-  const hostCheck = () => {
-    if (location.origin !== frameOrigin) return 'not-applicable';
-    const host = new URLSearchParams(location.hash.slice(1)).get('host');
-    return !host ? 'missing' : host === hostOrigin ? 'match' : 'mismatch';
-  };
-  const recordError = (error, stage) => {
-    state.errorCount++;
-    state.errorType = ['TypeError','ReferenceError','SyntaxError','RangeError','SecurityError'].includes(error?.name) ? error.name : 'Error';
-    state.errorStage = stage;
-    mark(stage + '-error');
-  };
-  window.__ktRecordThemeError = recordError;
-  const sample = () => {
-    const check = (stage, read, fallback = 'unavailable') => {
-      try { return read(); } catch(error) { recordError(error, 'diagnostic-' + stage); return fallback; }
-    };
-    const root = document.documentElement;
-    const custom = !!document.getElementById('zeta-custom-theme-style');
-    const style = custom || !!document.getElementById('zeta-kakaotalk-theme-style');
-    const probe = document.createElement('span');
-    probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none';
-    check('probe', () => root.appendChild(probe));
-    const color = (el, property) => {
-      return check(property, () => {
-      const v = String(getComputedStyle(el)[property] || '');
-      const parts = v.match(/[\d.]+/g);
-      if (!v.startsWith('rgb') || !parts || parts.length < 3) return 'unavailable';
-      return parts.map(Number).join('-');
-      });
-    };
-    const expected = (name) => {
-      probe.style.setProperty('color','var('+name+')','important');
-      return color(probe,'color');
-    };
-    try {
-      const input = check('input', () => [...document.querySelectorAll('textarea[name="message"],textarea[aria-label="내용 입력하기"],textarea[placeholder="내용 입력하기"]')].find(el=>el.getBoundingClientRect().height>0), null);
-      const active = root.classList.contains('kt-chat-theme-active');
-      const bg = color(document.body || root,'backgroundColor'), bgExpected=expected('--kt-chat');
-      const text = color(document.body || root,'color'), textExpected=expected('--kt-text');
-      const inputColor = input ? color(input,'color') : 'not-found';
-      const inputBg = input ? color(input,'backgroundColor') : 'not-found';
-      const compare = (actual,wanted) => !active||!style ? 'inactive' : actual==='unavailable'||wanted==='unavailable' ? 'unavailable' : actual===wanted ? 'match' : 'mismatch';
-      const selectorSupport = check('selector', () => typeof window.CSS?.supports === 'function' ? (window.CSS.supports('selector(:has(*))') ? 'yes' : 'no') : 'unavailable');
-      return {themeVersion:version,themeKind:custom?'custom':'kakao',frameStatus:'responded',
-        styleStatus:style?'present':'missing',backgroundStatus:compare(bg,bgExpected),
-        textStatus:compare(text,textExpected),inputStatus:input?'found':'not-found',
-        backgroundColor:bg,expectedBackgroundColor:bgExpected,textColor:text,expectedTextColor:textExpected,
-        inputTextColor:inputColor,inputBackgroundColor:inputBg,
-        inputTextStatus:input?compare(inputColor,textExpected):'not-found',
-        initializationStatus:state.phase,applyCount:String(state.applyCount),
-        errorCount:String(state.errorCount),errorType:state.errorType,errorStage:state.errorStage,
-        documentState:document.readyState,themeActive:active?'yes':'no',
-        hasSelectorSupport:selectorSupport,
-        diagnosticVersion:'3',executionContext:location.origin===frameOrigin?'chat-frame':'host',
-        hostCheck:hostCheck(),visibilityState:document.visibilityState,
-        lifecycleStatus:state.lifecycle,stageHistory:early?early.snapshot().stageHistory:state.stages.join('/').slice(-180),
-        cspScriptCount:String(state.cspScriptCount),cspStyleCount:String(state.cspStyleCount),
-        styleSheetStatus:check('stylesheet',()=> {
-          const sheet=document.getElementById(custom?'zeta-custom-theme-style':'zeta-kakaotalk-theme-style')?.sheet;
-          return !sheet?'missing':sheet.cssRules.length?'rules-present':'empty';
-        })};
-    } finally { check('cleanup', () => probe.remove()); }
-  };
-  window.__ktReportSample = sample;
-  if (window.__ktReportsInstalled) return;
-  window.__ktReportsInstalled = true;
-  document.addEventListener('securitypolicyviolation', event => {
-    // Store only directive categories, never URLs, blocked text, or script samples.
-    if (event.effectiveDirective?.startsWith('script-src')) state.cspScriptCount=Math.min(999,state.cspScriptCount+1);
-    if (event.effectiveDirective?.startsWith('style-src')) state.cspStyleCount=Math.min(999,state.cspStyleCount+1);
-  });
-  window.addEventListener('pageshow', event => {state.lifecycle=event.persisted?'bfcache-restored':'pageshow';});
-  window.addEventListener('pagehide', () => {state.lifecycle='pagehide';});
-  document.addEventListener('visibilitychange',()=>{state.lifecycle=document.hidden?'hidden':'visible';});
-  if (location.origin === frameOrigin) {
-    window.addEventListener('message', event => {
-      if (event.origin !== hostOrigin || event.source !== parent || event.data?.type !== messageType ||
-          event.data?.action !== 'probe' || typeof event.data.id !== 'string') return;
-      try { parent.postMessage({type:messageType, action:'result', id:event.data.id, report:window.__ktReportSample()}, hostOrigin); if(early)early.sent++; }
-      catch(error) { recordError(error, 'diagnostic-sample'); parent.postMessage({type:messageType, action:'result', id:event.data.id,
-        report:{themeVersion:version,frameStatus:'diagnostic-error',initializationStatus:state.phase,applyCount:String(state.applyCount),errorCount:String(state.errorCount),errorType:state.errorType,errorStage:state.errorStage}}, hostOrigin); }
-    });
-    return;
-  }
-  if (window !== top || location.origin !== hostOrigin) return;
-  let pending = null;
-  window.addEventListener('message', event => {
-    if (!pending || event.origin !== frameOrigin || event.source !== pending.source ||
-        event.data?.type !== messageType || event.data?.action !== 'result' || event.data.id !== pending.id) return;
-    const current = pending; pending = null;
-    current.finish(event.data.report);
-  });
-  const collect = () => {
-    const host = window.__ktReportSample();
-    const frames = [...document.querySelectorAll('iframe')].filter(el => {
-      try { const u=new URL(el.src);return u.origin===frameOrigin&&u.pathname==='/v1/index.html'; }
-      catch {return false;}
-    });
-    const visible=frames.filter(el=>el.getBoundingClientRect().height>0);
-    const frame=visible[0];
-    const context={
-      diagnosticVersion:'3',hostThemeVersion:host.themeVersion,
-      hostInitializationStatus:host.initializationStatus,hostStyleStatus:host.styleStatus,
-      hostErrorType:host.errorType,hostErrorStage:host.errorStage,
-      frameCount:String(frames.length),visibleFrameCount:String(visible.length)
-    };
-    if (!frame) return Promise.resolve({...host,...context,frameStatus:'no-visible-frame',probeAttempts:'0'});
-    const frameHost=new URL(frame.src).hash;
-    const value=new URLSearchParams(frameHost.slice(1)).get('host');
-    context.frameHostCheck=!value?'missing':value===hostOrigin?'match':'mismatch';
-    context.frameSandboxStatus=!frame.hasAttribute('sandbox')?'absent':
-      frame.sandbox.contains('allow-scripts')?(frame.sandbox.contains('allow-same-origin')?'scripts-and-origin':'scripts-only'):'scripts-blocked';
-    return new Promise(resolve => {
-      const id=crypto.randomUUID(),source=frame.contentWindow,started=performance.now();
-      let attempts=0, timer, retry, done=false;
-      const originalSrc=frame.src;
-      const initialLoads=early?.loads||0;
-      const finish=report=>{
-        if(done)return;done=true;clearTimeout(timer);clearInterval(retry);
-        if(pending?.id===id)pending=null;
-        const cached=early?.frames.get(source);
-        const fresh=cached&&cached.src===frame.src&&cached.at>=started&&cached.id===id;
-        const h=window.__ktReportState;
-        // Existing relay schema accepts this bounded, structured history even before a server update.
-        const trace=[report.stageHistory||'unobserved',
-          'early-'+(cached?'seen':'unobserved'),'ack-'+(fresh?'received':'unobserved'),
-          'self-'+(early?.self||'unobserved'),'loads-'+((early?.loads||0)-initialLoads),
-          'msgerr-'+(early?.messageErrors||0),'hostCsp-'+(h.cspScriptCount||0)+'-'+(h.cspStyleCount||0),
-          'hostDoc-'+document.readyState+'-'+document.visibilityState,'hostErrors-'+(early?.themeErrors||0)+'-'+(early?.otherErrors||0),
-          'sampleAge-'+(cached?Math.round(performance.now()-cached.at):'unknown')].join('/');
-        resolve({...report,...context,stageHistory:trace.slice(-300),probeAttempts:String(attempts),
-          probeElapsedMs:String(Math.round(performance.now()-started)),
-          frameChangeStatus:!frame.isConnected?'removed':frame.src!==originalSrc?'navigated':'unchanged'});
-      };
-      pending={id,source,finish};
-      const probe=()=>{
-        attempts++;
-        try {source.postMessage({type:messageType,action:'probe',id},frameOrigin);}
-        catch(error){recordError(error,'probe-send');finish({themeVersion:version,frameStatus:'probe-send-error'});}
-      };
-      timer=setTimeout(()=>{
-        const cached=early?.frames.get(source);
-        const valid=cached&&cached.src===frame.src;
-        const ack=valid&&cached.id===id&&cached.at>=started;
-        finish({themeVersion:version,initializationStatus:'unobserved',executionContext:'unobserved',
-          ...(valid?cached.report:{}),frameStatus:ack?'ack-without-result':'no-response'});
-      },8000);
-      retry=setInterval(probe,1000);
-      probe();
-    });
-  };
-  const mount = () => {
-    if (document.getElementById('kt-report-host')) return;
-    const host = document.createElement('div'); host.id = 'kt-report-host';
-    host.style.cssText = 'all:initial!important;position:fixed!important;right:12px!important;bottom:90px!important;z-index:2147483647!important;max-width:calc(100vw - 16px)!important;';
-    const shadow = host.attachShadow({mode:'open'});
-    shadow.innerHTML = `<style>
-      :host{font-family:system-ui,sans-serif;color:#26343c;color-scheme:light}
-      button{font:600 12px system-ui;cursor:pointer;color:#26343c;background:#fff;border:1px solid #d5dce0;border-radius:18px;padding:8px 12px;box-shadow:0 2px 8px #0002}
-      #handle{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-      #trash{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);width:74px;height:74px;border-radius:50%;display:grid;place-items:center;background:#fff;color:#b42332;border:2px solid #e4bdc2;box-shadow:0 4px 18px #0003;pointer-events:none;transition:background .12s,scale .12s}
-      #trash[data-over="true"]{background:#b42332;color:white;scale:1.12}
-      #panel{position:absolute;right:0;bottom:42px;width:300px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 24px);overflow-y:auto;box-sizing:border-box;background:white;border:1px solid #dde2e5;border-radius:14px;padding:14px;box-shadow:0 4px 20px #0002;font-size:12px;line-height:1.6}
-      label{display:block;font-weight:600;margin-bottom:6px}
-      textarea{display:block;box-sizing:border-box;width:100%;min-height:100px;max-height:180px;resize:vertical;padding:9px;border:1px solid #c8d0d5;border-radius:8px;background:#fff;color:#26343c;font:14px/1.5 system-ui}
-      select{width:100%;margin-bottom:10px;padding:8px;background:#fff;color:#26343c;border:1px solid #c8d0d5;border-radius:8px}\n      textarea:focus{outline:2px solid #687c8a;outline-offset:1px}
-      #description-count{text-align:right;color:#65737c;font-size:11px}
-      p{margin:0 0 10px} .actions{display:flex;gap:8px;justify-content:flex-end} #send{background:#fee500;border-color:#fee500} button:disabled{opacity:.6;cursor:wait}[hidden]{display:none!important}
-    </style><section id="panel" role="dialog" aria-label="테마 오류 제보" hidden><p>작성한 오류 설명과 테마 실행 상태를 제작자에게 보냅니다. 대화 내용·계정 정보는 자동으로 수집하지 않습니다.</p><p id="manager-detected" hidden></p><div id="manager-choice"><label for="manager">사용 중인 스크립트 앱</label><select id="manager"><option value="unknown">모르겠음</option><option value="Stay">Stay</option><option value="Userscripts">Userscripts</option><option value="Tampermonkey">Tampermonkey</option><option value="Violentmonkey">Violentmonkey</option><option value="Greasemonkey">Greasemonkey</option><option value="Other">기타</option></select></div><label for="description">어떤 오류가 있나요? (선택)</label><textarea id="description" maxlength="1000" placeholder="예: 말풍선 글자색이 배경색과 같아서 글자가 안 보여요." aria-describedby="description-count"></textarea><p id="description-count">0 / 1000</p><p id="status" role="status"></p><div class="actions"><button id="close">닫기</button><button id="send">제보 보내기</button></div></section><button id="handle" title="드래그로 이동 · 길게 누르면 새로고침 전까지 숨김" aria-label="오류 제보. 드래그로 이동, 길게 누르면 숨기기">오류 제보</button>`;
-    const detectedManager = detectScriptManager();
-    const managerSelect = shadow.getElementById('manager');
-    if (detectedManager) {
-      managerSelect.value = detectedManager;
-      shadow.getElementById('manager-choice').hidden = true;
-      const label = shadow.getElementById('manager-detected');
-      label.textContent = '사용 앱: ' + detectedManager + ' (자동 감지)';
-      label.hidden = false;
-    }
-    const handle = shadow.getElementById('handle'), panel = shadow.getElementById('panel');
-    handle.title = '꾹 눌러 이동 · 아래 휴지통에 놓으면 숨김';
-    handle.setAttribute('aria-label','오류 제보. 꾹 눌러 이동하고 휴지통에 놓으면 숨기기');
-    const trash = document.createElement('div'); trash.id = 'trash'; trash.hidden = true;
-    trash.setAttribute('aria-label','여기에 놓으면 버튼 숨기기');
-    trash.innerHTML = '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
-    shadow.appendChild(trash);
-    const overTrash = (x,y) => { const r=trash.getBoundingClientRect(); return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom; };
-    const status = shadow.getElementById('status'), send = shadow.getElementById('send');
-    const description = shadow.getElementById('description');
-    const descriptionCount = shadow.getElementById('description-count');
-    description.addEventListener('input', () => { descriptionCount.textContent = description.value.length + ' / 1000'; });
-    let position = null, gesture = null, suppress = false, busy = false;
-    const move = (x,y) => {
-      x = Math.max(8,Math.min(x,Math.max(8,innerWidth-host.offsetWidth-8)));
-      y = Math.max(8,Math.min(y,Math.max(8,innerHeight-host.offsetHeight-8)));
-      host.style.setProperty('left',x+'px','important'); host.style.setProperty('top',y+'px','important');
-      host.style.setProperty('right','auto','important');host.style.setProperty('bottom','auto','important');
-      position = {x,y};
-    };
-    const align = () => {
-      const rect = host.getBoundingClientRect();
-      panel.style.position = 'fixed';
-      panel.style.bottom = 'auto'; panel.style.right = 'auto';
-      const width = panel.offsetWidth, height = panel.offsetHeight;
-      panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - width - 8)) + 'px';
-      const preferredTop = rect.top >= height + 8 ? rect.top - height - 8 : rect.bottom + 8;
-      panel.style.top = Math.max(8, Math.min(preferredTop, innerHeight - height - 8)) + 'px';
-    };
-    handle.addEventListener('pointerdown',event => {
-      if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
-      suppress = false;
-      const rect = host.getBoundingClientRect();
-      gesture = {id:event.pointerId,x:event.clientX,y:event.clientY,left:rect.left,top:rect.top,drag:false};
-      handle.setPointerCapture(event.pointerId);
-      gesture.timer = setTimeout(() => { if (gesture) { gesture.armed=true; suppress=true; panel.hidden=true; trash.hidden=false; } }, 500);
-    });
-    handle.addEventListener('pointermove',event => {
-      if (!gesture || gesture.id !== event.pointerId) return;
-      const dx = event.clientX-gesture.x, dy = event.clientY-gesture.y;
-      if (!gesture.armed) { if(Math.hypot(dx,dy)>7){clearTimeout(gesture.timer);suppress=true;} return; }
-      gesture.drag = true; suppress = true; clearTimeout(gesture.timer);panel.hidden = true;
-      move(gesture.left+dx,gesture.top+dy);
-      trash.dataset.over=String(overTrash(event.clientX,event.clientY));
-    });
-    const finish = event => {
-      if (!gesture || gesture.id !== event.pointerId) return;
-      clearTimeout(gesture.timer);
-      const remove = event.type==='pointerup' && gesture.armed && gesture.drag && overTrash(event.clientX,event.clientY);
-      trash.hidden=true; trash.dataset.over='false';
-      if (event.type === 'pointercancel') suppress = true;
-      if (gesture.drag) { try { localStorage.setItem('kt-report-position',JSON.stringify(position)); } catch {} }
-      gesture = null;
-      if(remove) host.remove();
-    };
-    handle.addEventListener('pointerup',finish); handle.addEventListener('pointercancel',finish);
-    handle.addEventListener('lostpointercapture',finish);
-    handle.addEventListener('contextmenu',event=>event.preventDefault());
-    handle.addEventListener('click',event => { if (suppress) {event.preventDefault();suppress=false;return;} panel.hidden=!panel.hidden;align(); });
-    shadow.getElementById('close').onclick=()=>{panel.hidden=true;handle.focus();};
-    shadow.addEventListener('keydown',event=>{if(event.key==='Escape'){panel.hidden=true;handle.focus();}});
-    send.onclick = async () => {
-      if (busy) return;
-      const submittedDescription = description.value.trim();
-      if (submittedDescription.length > 1000) { status.textContent='오류 설명은 1000자 이내로 적어 주세요.'; return; }
-      busy = true; send.disabled = true; description.disabled = true;status.textContent='채팅 프레임 확인 중…';
-      try {
-        const report = await collect();
-        // Whitelist only these diagnostic fields; never forward arbitrary frame data.
-        const payload = {};
-        for (const key of ["themeVersion","themeKind","frameStatus","styleStatus","backgroundStatus","textStatus","inputStatus","backgroundColor","expectedBackgroundColor","textColor","expectedTextColor","inputTextColor","inputBackgroundColor","inputTextStatus","initializationStatus","applyCount","errorCount","errorType","errorStage","documentState","themeActive","hasSelectorSupport","diagnosticVersion","executionContext","hostCheck","styleSheetStatus","visibilityState","lifecycleStatus","cspScriptCount","cspStyleCount","stageHistory","hostThemeVersion","hostInitializationStatus","hostStyleStatus","hostErrorType","hostErrorStage","frameCount","visibleFrameCount","frameHostCheck","frameSandboxStatus","probeAttempts","probeElapsedMs","frameChangeStatus","scriptManager"]) {
-          if (typeof report?.[key] === 'string') payload[key] = report[key];
-        }
-        payload.scriptManager=detectedManager || managerSelect.value;
-        if (submittedDescription) payload.description = submittedDescription;
-        const ua = navigator.userAgent;
-        payload.browserFamily = /Firefox|FxiOS/.test(ua)?'Firefox':/Edg/.test(ua)?'Edge':/Chrome|CriOS/.test(ua)?'Chrome':/Safari/.test(ua)?'Safari':'Other';
-        payload.osFamily = /iPhone|iPad|iPod/.test(ua)||(/Mac/.test(ua)&&navigator.maxTouchPoints>1)?'iOS':/Android/.test(ua)?'Android':/Windows/.test(ua)?'Windows':/Mac/.test(ua)?'macOS':'Other';
-        const browserMatch=ua.match(/(?:EdgA?|EdgiOS|Firefox|FxiOS|Chrome|CriOS|Version)\/([0-9.]+)/g);
-        const browserToken = payload.browserFamily==='Edge' ? /(?:EdgA?|EdgiOS)\/([0-9.]+)/ : payload.browserFamily==='Firefox' ? /(?:Firefox|FxiOS)\/([0-9.]+)/ : payload.browserFamily==='Chrome' ? /(?:Chrome|CriOS)\/([0-9.]+)/ : /Version\/([0-9.]+)/;
-        payload.browserVersion=ua.match(browserToken)?.[1] || 'unknown';
-        payload.osVersion=ua.match(/(?:CPU (?:iPhone )?OS|Android|Windows NT|Mac OS X)[ /]([0-9_.]+)/)?.[1]?.replaceAll('_','.') || 'unknown';
-        status.textContent='전송 중…';
-        const controller = new AbortController(); const timeout = setTimeout(()=>controller.abort(),20000);
-        let result;
-        try { result=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',body:JSON.stringify(payload),signal:controller.signal}); }
-        finally {clearTimeout(timeout);}
-        if (!result.ok) {
-          const messages={400:'진단 서버 업데이트가 아직 반영되지 않았어요. 잠시 후 다시 보내 주세요.',429:'잠시 후 다시 보내 주세요.',503:'제작자의 메일 설정이 아직 완료되지 않았어요.',502:'메일 전송에 실패했어요. 잠시 후 다시 시도해 주세요.'};
-          throw new Error(messages[result.status]||'전송하지 못했어요. 다시 시도해 주세요.');
-        }
-        description.value=''; descriptionCount.textContent='0 / 1000'; description.disabled=false;
-        status.textContent='제보가 접수됐어요.'; send.textContent='전송 완료';
-        setTimeout(()=>{busy=false;send.disabled=false;send.textContent='제보 보내기';},60000);
-      } catch(error) { status.textContent=error.name==='AbortError'?'응답 시간이 초과됐어요.':error.message==='Failed to fetch'?'서버 연결에 실패했어요.':error.message;busy=false;send.disabled=false;description.disabled=false; }
-    };
-    document.documentElement.appendChild(host);
-    try { const saved=JSON.parse(localStorage.getItem('kt-report-position'));if(saved&&Number.isFinite(saved.x)&&Number.isFinite(saved.y)) move(saved.x,saved.y); } catch {}
-    window.addEventListener('resize',()=>{if(position)move(position.x,position.y);if(!panel.hidden)align();});
-  };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',mount,{once:true}); else mount();
-}
-
-  try { installThemeReports(); } catch (error) { window.__ktReportState.errorStage='install-reports'; window.__ktReportState.phase='reports-error'; window.__ktEarlyDiagnostics?.announce(); console.warn('[ZETA] report UI unavailable'); }
-
   if (sceneFrame && new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io') {
-    window.__ktReportMark?.('host-check-rejected');
     return;
   }
-  window.__ktReportMark?.('host-check-passed');
 
   const STYLE_ID = 'zeta-kakaotalk-theme-style';
   const ACTIVE = 'kt-chat-theme-active';
@@ -10924,10 +10542,7 @@ function installThemeReports() {
   }
 
   function apply() {
-    const state = window.__ktReportState;
-    window.__ktReportMark?.('applying');
-    try { applyThemeOnce(); if(state){window.__ktReportMark?.('applied');state.applyCount++;} }
-    catch(error) { if(state)state.phase='apply-error';window.__ktRecordThemeError?.(error,'apply');throw error; }
+    applyThemeOnce();
   }
 
   function applyThemeOnce() {
@@ -11221,7 +10836,7 @@ function installThemeReports() {
     installStyle();
     setActiveState();
   };
-  try { installStyle(); window.__ktReportMark?.('style-installed'); } catch(error) { window.__ktRecordThemeError?.(error,'install-style'); throw error; }
+  installStyle();
 
   /* 기본 테마와 커스텀 테마가 함께 실행되면 마지막으로 실행된 테마만 유지한다. */
   [
@@ -11237,5 +10852,5 @@ function installThemeReports() {
   if (document.documentElement.dataset.ktThemeRuntime === '1') return;
   document.documentElement.dataset.ktThemeRuntime = '1';
 
-  try { start(); if (!window.__ktReportState?.applyCount) window.__ktReportMark?.('waiting-for-dom'); } catch(error) { window.__ktRecordThemeError?.(error,'start'); throw error; }
+  start();
 })();
