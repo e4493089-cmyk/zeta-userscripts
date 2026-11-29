@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.27
+// @version      1.1.28
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -5473,7 +5473,7 @@
     }
 
     html.${ACTIVE} :is([data-sentry-component="EditModeInputPanelContent"], .scene-web section[data-expanded]:has(textarea[name="message"]))
-      button[aria-label="Resize edit area"] > div {
+      [aria-label="Resize edit area"] > div {
       background: #98A4AA !important;
     }
 
@@ -11270,25 +11270,51 @@ render();await installAssets();watchFrames();dockButton();connection();
   return t.slice(0,i).replace(/\n\n$/,'');
  }
  async function openEditor(id,sheet){
-  if(busy||activeDialog)return;busy=true;
-  hideMenu(sheet);
-  const outer=element('div',null,'position:fixed;inset:0;z-index:2147483647;display:flex;justify-content:center;align-items:flex-end;pointer-events:none;');
-  outer.id='zts-inline-editor';const shadow=outer.attachShadow({mode:'open'});
-  const style=element('style',null);style.textContent=':host{font:14px/1.55 system-ui}*{box-sizing:border-box}button{font:inherit;border:0;cursor:pointer}button:disabled{opacity:.45;cursor:default}textarea:focus,button:focus-visible{outline:none}button:hover:not(:disabled){filter:brightness(.96)}';
-  const box=element('section',null,'pointer-events:auto;width:min(100%,480px);height:min(54dvh,480px);min-height:min(220px,60dvh);max-height:85dvh;display:flex;flex-direction:column;background:#fff;color:#26343c;border-radius:16px 16px 0 0;box-shadow:0 -5px 22px #0002;overflow:hidden;padding-bottom:env(safe-area-inset-bottom,0px);');
-  const handle=element('button',null,'flex:none;width:100%;height:28px;background:transparent;display:grid;place-items:center;touch-action:none;cursor:ns-resize;');handle.type='button';handle.setAttribute('aria-label','Resize edit area');handle.append(element('span',null,'width:32px;height:4px;background:#a5afb5;border-radius:4px;'));
-  handle.addEventListener('pointerdown',e=>{handle.setPointerCapture(e.pointerId);const y=e.clientY,h=box.getBoundingClientRect().height;const move=ev=>{const max=(window.visualViewport?.height||innerHeight)*.85;box.style.height=Math.max(Math.min(220,max),Math.min(max,h+y-ev.clientY))+'px';};const stop=()=>{handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',stop);handle.removeEventListener('pointercancel',stop);};handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',stop);handle.addEventListener('pointercancel',stop);});
-  const info=element('p','원문 불러오는 중…','flex:none;margin:0;padding:0 16px 6px;color:#8b9298;font-size:12px;white-space:pre-wrap;'); 
-  const input=element('textarea',null,'flex:1;min-height:0;width:100%;display:block;padding:6px 16px 16px;background:transparent;color:#26343c;border:0;resize:none;outline:none;font:14px/1.65 system-ui;overflow:auto;');input.disabled=true;input.name='message';input.setAttribute('aria-label','내용 수정하기');input.spellcheck=false;
-  const row=element('div',null,'display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid #e5e8ea;flex:none;');
-  const btn=(label,aria,fn)=>{const b=element('button',label,'border-radius:9px;background:#e9edf0;color:#53636c;min-width:36px;height:36px;padding:0 10px;');b.type='button';b.setAttribute('aria-label',aria);b.onclick=fn;return b;};
-  let saving=false,token=null,parts=[];
-  const close=()=>{outer.remove();activeDialog=null;busy=false;};
-  const cancel=btn('✕','Cancel editing',()=>{if(!saving)close();});
-  const star=btn('*','Insert asterisk',()=>{if(input.disabled)return;const start=input.selectionStart,end=input.selectionEnd;input.setRangeText('*'+input.value.slice(start,end)+'*',start,end,'end');if(start===end)input.setSelectionRange(start+1,start+1);input.focus();refresh();});star.disabled=true;
-  const count=element('span','0 / 8000','margin-left:auto;color:#90989d;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;');
-  const remove=btn('기억 제거','기억 영역 제거',()=>{const texts=parseEditorText(input.value,parts);if(!texts)return;input.value=editorText(parts.map((p,i)=>({...p,text:stripMemory(texts[i])})));refresh();});remove.hidden=true;
-  const save=btn('✓','Save edit',async()=>{
+  if(busy||activeDialog)return;
+  const dock=document.querySelector('[data-testid="chat-bottom-dock"]');
+  if(!dock||dock.querySelector('button[aria-label="Save edit"]'))return;
+  busy=true;hideMenu(sheet);
+  const outer=element('div',null,'flex-shrink:0;min-width:0;width:100%;');
+  outer.id='zts-inline-editor';
+  const box=element('section',null,'display:flex;flex-direction:column;overflow:hidden;margin:0;');
+  box.dataset.expanded='false';
+  const paper=element('div',null,'display:flex;flex-direction:column;min-height:0;overflow:hidden;border-radius:12px 12px 0 0;border:1px solid var(--kt-line,#e7e7e7);border-bottom:0;background:var(--kt-white,#fff);flex-shrink:0;');
+  const handle=element('div',null,'display:flex;flex-shrink:0;justify-content:center;padding:8px 0 12px;touch-action:none;cursor:ns-resize;');
+  handle.setAttribute('role','button');handle.tabIndex=0;handle.setAttribute('aria-label','Resize edit area');
+  handle.append(element('div',null,'width:36px;height:4px;border-radius:999px;background:#98a4aa;'));
+  const info=element('p','원문 불러오는 중…','margin:0;padding:0 12px 4px;color:#879198;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;');
+  const inputWrap=element('div',null,'display:flex;flex-direction:column;min-height:0;');
+  const input=element('textarea',null,'display:block;box-sizing:border-box;width:100%;height:28px;min-height:28px;max-height:120px;resize:none;overflow-y:auto;background:transparent;color:var(--kt-text,#26343c);border:0;outline:none;padding:4px 12px;font:inherit;line-height:1.65;');
+  input.disabled=true;input.name='message';input.rows=1;input.setAttribute('aria-label','내용 수정하기');input.spellcheck=false;
+  const row=element('div',null,'display:flex;align-items:center;flex-shrink:0;gap:6px;padding:10px 8px;background:var(--kt-white,#fff);border-inline:1px solid var(--kt-line,#e7e7e7);');
+  const icons={cancel:'M12.5 3.5L3.5 12.5M12.5 12.5L3.5 3.5',star:'M8 2V14M3 5L13 11M3 11L13 5',save:'M13.5 5L6.84 11.67L3 7.83'};
+  const btn=(kind,aria,fn)=>{
+   const b=element('button',null,'box-sizing:border-box;display:flex;flex-shrink:0;align-items:center;justify-content:center;width:32px;height:32px;padding:4px;border:0;border-radius:50%;background:var(--kt-soft2,#e9edf0);color:var(--kt-sub,#53636c);cursor:pointer;');
+   b.type='button';b.setAttribute('aria-label',aria);b.onclick=fn;
+   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 16 16');svg.setAttribute('width','16');svg.setAttribute('height','16');svg.setAttribute('fill','none');
+   const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',icons[kind]);p.setAttribute('stroke','currentColor');p.setAttribute('stroke-width','1.3');p.setAttribute('stroke-linecap','round');p.setAttribute('stroke-linejoin','round');svg.append(p);b.append(svg);return b;
+  };
+  let saving=false,token=null,parts=[],manualHeight=null,watch=null;
+  const close=()=>{watch?.disconnect();outer.remove();dock.removeAttribute('data-zts-editing');if(activeDialog===outer)activeDialog=null;busy=false;};
+  const maxHeight=()=>Math.max(28,Math.floor((window.visualViewport?.height||innerHeight)*.75)-64);
+  const sizeInput=()=>{
+   if(manualHeight!==null){input.style.maxHeight=maxHeight()+'px';input.style.height=Math.max(28,Math.min(manualHeight,maxHeight()))+'px';box.dataset.expanded=String(manualHeight>120);return;}
+   input.style.maxHeight='120px';input.style.height='28px';input.style.height=Math.min(120,Math.max(28,input.scrollHeight))+'px';box.dataset.expanded='false';
+  };
+  handle.addEventListener('pointerdown',e=>{
+   if(e.button!==0&&e.pointerType==='mouse')return;
+   e.preventDefault();handle.setPointerCapture(e.pointerId);const y=e.clientY,h=input.getBoundingClientRect().height;
+   const move=ev=>{manualHeight=Math.max(28,Math.min(maxHeight(),h+y-ev.clientY));sizeInput();};
+   const stop=()=>{handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',stop);handle.removeEventListener('pointercancel',stop);};
+   handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',stop);handle.addEventListener('pointercancel',stop);
+  });
+  handle.addEventListener('keydown',e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();manualHeight=Math.max(28,Math.min(maxHeight(),input.getBoundingClientRect().height+(e.key==='ArrowUp'?24:-24)));sizeInput();}});
+  const cancel=btn('cancel','Cancel editing',()=>{if(!saving)close();});
+  const star=btn('star','Insert asterisk',()=>{if(input.disabled)return;const a=input.selectionStart,b=input.selectionEnd;input.setRangeText('*'+input.value.slice(a,b)+'*',a,b,'end');if(a===b)input.setSelectionRange(a+1,a+1);input.focus();refresh();});star.disabled=true;
+  const spacer=element('div',null,'flex:1;min-width:0;');
+  const remove=element('button','기억 제거','border:0;border-radius:16px;background:var(--kt-soft2,#e9edf0);color:var(--kt-sub,#53636c);font:inherit;font-size:11px;padding:5px 9px;cursor:pointer;');
+  remove.type='button';remove.hidden=true;remove.onclick=()=>{const texts=parseEditorText(input.value,parts);if(!texts)return;input.value=editorText(parts.map((p,i)=>({...p,text:stripMemory(texts[i])})));refresh();};
+  const save=btn('save','Save edit',async()=>{
    if(saving||!token)return;
    const texts=parseEditorText(input.value,parts);
    if(!texts||makeEditWire({parts},texts)===null){info.hidden=false;info.textContent='화자 표기와 순서를 유지하고 8,000자 이하로 수정하세요.';return;}
@@ -11296,12 +11322,23 @@ render();await installAssets();watchFrames();dockButton();connection();
    try{const result=await request('save',{id,token,texts});token=null;info.textContent=result.unchanged?'변경 없음':'서버 저장 및 재조회 확인 완료. 새로고침하면 반영됩니다.';}
    catch(e){info.textContent=e.message;token=null;input.disabled=false;}
    finally{saving=false;cancel.disabled=false;refresh();}
-  });save.style.cssText+='background:var(--kt-yellow,#fee500);color:#242424;font-size:19px;font-weight:600;';save.disabled=true;
-  function refresh(){const texts=parseEditorText(input.value,parts),valid=!!texts&&makeEditWire({parts},texts)!==null;count.textContent=input.value.length.toLocaleString()+' / 8,000';count.style.color=input.value.length>8000?'#b66c70':'#90989d';remove.hidden=!texts?.some(t=>stripMemory(t)!==t);remove.disabled=saving||!token;star.disabled=saving||input.disabled;save.disabled=saving||!token||!valid;}
+  });
+  save.style.background='var(--kt-yellow,#fee500)';save.style.color='var(--kt-text,#191919)';save.disabled=true;
+  function refresh(){
+   const texts=parseEditorText(input.value,parts),valid=!!texts&&makeEditWire({parts},texts)!==null;
+   remove.hidden=!texts?.some(t=>stripMemory(t)!==t);remove.disabled=saving||!token;star.disabled=saving||input.disabled;save.disabled=saving||!token||!valid;
+   if(token&&!saving){info.hidden=valid;info.textContent=valid?'':input.value.length>8000?'8,000자 초과':'화자 표기와 순서를 확인하세요.';}
+   sizeInput();
+  }
   input.addEventListener('input',refresh);
-  row.append(cancel,star,remove,count,save);box.append(handle,info,input,row);shadow.append(style,box);document.documentElement.append(outer);activeDialog=outer;
-  try{const result=await request('load',{id});if(activeDialog!==outer)return;token=result.token;parts=result.parts;input.value=editorText(parts);input.disabled=false;info.hidden=true;refresh();}
-  catch(e){info.hidden=false;info.textContent=e.message;}
+  inputWrap.append(input);paper.append(handle,info,inputWrap);row.append(cancel,spacer,remove,star,save);box.append(paper,row);outer.append(box);
+  const localStyle=element('style',null);
+  localStyle.textContent='[data-testid="chat-bottom-dock"][data-zts-editing]>:not(#zts-inline-editor){display:none!important}#zts-inline-editor [hidden]{display:none!important}#zts-inline-editor button:disabled{opacity:.45;cursor:default}#zts-inline-editor textarea:focus,#zts-inline-editor button:focus-visible{outline:none}#zts-inline-editor textarea{scrollbar-width:none}#zts-inline-editor textarea::-webkit-scrollbar{display:none}';
+  outer.append(localStyle);dock.append(outer);dock.setAttribute('data-zts-editing','');activeDialog=outer;
+  watch=new MutationObserver(()=>{if(!outer.isConnected||!dock.isConnected){close();}});
+  watch.observe(document.documentElement,{childList:true,subtree:true});
+  try{const result=await request('load',{id});if(activeDialog!==outer)return;token=result.token;parts=result.parts;input.value=editorText(parts);input.disabled=false;refresh();}
+  catch(e){if(activeDialog===outer){info.hidden=false;info.textContent=e.message;}}
   finally{busy=false;}
  }
  const css=element('style',null);css.textContent='#portal-container .kt-message-actions-sheet button.kt-message-action-danger,#portal-container .kt-message-actions-sheet button.kt-message-action-danger :is(svg,span,div,p){color:#b66c70!important}#portal-container .kt-message-actions-sheet button.kt-message-action-danger svg{stroke:currentColor!important}';
