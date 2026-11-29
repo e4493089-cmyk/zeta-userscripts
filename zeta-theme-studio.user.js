@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.25
+// @version      1.1.26
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -11158,12 +11158,25 @@ render();await installAssets();watchFrames();dockButton();connection();
  }
  function editable(m){
   const p=m?.contents;
-  if(!validId(m?.candidateId)||!validMessage(m?.id)||String(m.sender?.type||'').toUpperCase()==='USER'||!Array.isArray(p)||p.length!==1||p[0].type!=='TEXT'||typeof p[0].text!=='string'||!['NARRATOR','CENTER'].includes(String(p[0].position).toUpperCase())||m.plugins?.length||m.cyoa||m.voice||m.snapshotImage||m.facialImageUrl)return null;
-  if(/(?:^|\n)@[^:\n]{0,100}:/.test(p[0].text))return null;
-  return {id:m.id,candidateId:m.candidateId,text:p[0].text,position:p[0].position,speakerName:p[0].speakerName};
+  if(!validId(m?.candidateId)||!validMessage(m?.id)||String(m.sender?.type||'').toUpperCase()==='USER'||!Array.isArray(p)||!p.length||p.length>80||m.plugins?.length||m.cyoa||m.voice||m.snapshotImage||m.facialImageUrl)return null;
+  const parts=[];
+  for(const c of p){
+   if(c?.type!=='TEXT'||typeof c.text!=='string'||/(?:^|\n)@[^:\n]{0,100}:/.test(c.text))return null;
+   const position=String(c.position||'').toUpperCase(),narrator=['NARRATOR','CENTER'].includes(position);
+   if(!narrator&&position!=='LEFT')return null;
+   const speaker=String(c.speakerName||'');
+   if(!narrator&&(!speaker.trim()||speaker.length>100||/[\r\n:@]/.test(speaker)))return null;
+   parts.push({text:c.text,position:c.position,speakerName:c.speakerName,narrator});
+  }
+  return {id:m.id,candidateId:m.candidateId,parts};
  }
- function equal(a,b,text){return a&&a.id===b.id&&a.candidateId===b.candidateId&&a.position===b.position&&a.speakerName===b.speakerName&&a.text===text;}
- function safeDraft(t){return typeof t==='string'&&t.trim()&&t.length<=8000&&!/(?:^|\n)@[^:\n]{0,100}:/.test(t);}
+ function equal(a,b,texts){return !!a&&a.id===b.id&&a.candidateId===b.candidateId&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p.position===b.parts[i].position&&p.speakerName===b.parts[i].speakerName&&p.text===texts[i]);}
+ function makeEditWire(old,texts){
+  if(!Array.isArray(texts)||texts.length!==old.parts.length||texts.some(t=>typeof t!=='string'||!t.trim()||/(?:^|\n)@[^:\n]{0,100}:/.test(t)))return null;
+  // The observed native editor uses @speaker: text. Multi-part ordering still requires live verification.
+  const wire=old.parts.map((p,i)=>'@'+(p.narrator?'':p.speakerName)+': '+texts[i]).join('\n');
+  return wire.length<=8000?wire:null;
+ }
  async function backupOriginal(room,old,draft){
   const key='zts.message-edit.backups.v1';let list=[];
   try{list=JSON.parse(localStorage.getItem(key)||'[]');if(!Array.isArray(list))list=[];}catch(_){}
@@ -11174,27 +11187,29 @@ render();await installAssets();watchFrames();dockButton();connection();
   const room=roomId();if(!room||!validMessage(data.id))throw Error('현재 메시지를 확인할 수 없어요.');
   if(action==='load'){
    const old=editable(await loadMessage(room,data.id));
-   if(!old)throw Error('현재는 단일 나레이션 AI 답변만 안전하게 수정할 수 있어요.');
+   if(!old)throw Error('이미지·음성·플러그인 또는 지원하지 않는 형식이 포함된 답변은 수정할 수 없어요.');
    const token=crypto.randomUUID();for(const [key,value] of sessions)if(Date.now()-value.at>600000)sessions.delete(key);
    if(sessions.size>=12)sessions.delete(sessions.keys().next().value);
    sessions.set(token,{source,room,old,at:Date.now()});
-   return {token,text:old.text};
+   return {token,parts:old.parts};
   }
   if(action!=='save')throw Error('지원하지 않는 작업');
   const session=sessions.get(data.token);
   if(!session||session.source!==source||session.room!==room||session.old.id!==data.id||Date.now()-session.at>600000)throw Error('편집 세션 만료. 다시 열어 주세요.');
   sessions.delete(data.token);
-  if(!safeDraft(data.text))throw Error('빈 내용, 화자 구문 또는 8,000자 초과 수정은 지원하지 않아요.');
-  if(data.text===session.old.text)return {unchanged:true};
+  const wire=makeEditWire(session.old,data.texts);
+  if(wire===null)throw Error('각 항목의 내용과 전체 8,000자 제한을 확인하세요. 화자 구문은 직접 입력하지 마세요.');
+  const originalTexts=session.old.parts.map(p=>p.text);
+  if(data.texts.every((t,i)=>t===originalTexts[i]))return {unchanged:true};
   const live=editable(await loadMessage(room,data.id));
-  if(!equal(live,session.old,session.old.text))throw Error('선택한 답변이 변경되어 저장을 중단했어요.');
+  if(!equal(live,session.old,originalTexts))throw Error('선택한 답변이 변경되어 저장을 중단했어요.');
   if(!confirm('선택한 AI 답변을 실제 서버에서 수정할까요? 과거 메시지는 서버에서 거절할 수 있습니다.'))throw Error('수정 취소');
-  await backupOriginal(room,live,data.text);
+  await backupOriginal(room,live,data.texts);
   const url='/v1/rooms/'+encodeURIComponent(room)+'/messages/'+encodeURIComponent(live.id)+'/candidates/'+encodeURIComponent(live.candidateId);
   // A single attempt. Never retry a refused or ambiguous write.
-  await apiCall(room,url,'PUT',{requestId:crypto.randomUUID(),text:'@: '+data.text});
+  await apiCall(room,url,'PUT',{requestId:crypto.randomUUID(),text:wire});
   const verified=editable(await loadMessage(room,data.id));
-  if(!equal(verified,live,data.text))throw Error('저장 여부를 확인하지 못했어요. 원문 백업 유지. 재시도하기 전에 새로고침하세요.');
+  if(!equal(verified,live,data.texts))throw Error('저장 여부를 확인하지 못했어요. 원문 백업 유지. 재시도하기 전에 새로고침하세요.');
   return {verified:true};
  }
  if(topPage)window.addEventListener('message',async e=>{
@@ -11245,22 +11260,29 @@ render();await installAssets();watchFrames();dockButton();connection();
   const box=element('section',null,'width:min(100%,440px);max-height:88dvh;overflow:auto;border-radius:14px;background:#fff;padding:16px;color:#34383d;font:13px/1.6 system-ui;box-shadow:0 12px 42px #0003;');
   const head=element('div','메시지 수정','font-size:16px;font-weight:600;margin-bottom:10px');
   const info=element('p','서버에서 원문을 불러오는 중…','color:#777;margin:0 0 10px;white-space:pre-wrap;');
-  const input=element('textarea',null,'width:100%;min-height:230px;max-height:55dvh;border:1px solid #e1e3e6;border-radius:8px;padding:10px;color:#333;background:#fafafa;resize:vertical;font:14px/1.6 system-ui;box-sizing:border-box;');
-  input.disabled=true;input.setAttribute('aria-label','메시지 원문');
+  const fields=element('div',null,'display:grid;gap:12px;');const inputs=[];
   const row=element('div',null,'display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px');
   const btn=(label,fn)=>{const b=element('button',label,'border:0;border-radius:8px;background:#f0f1f2;color:#41454b;padding:9px 13px;cursor:pointer;font:13px system-ui;');b.type='button';b.onclick=fn;return b;};
   const close=()=>{outer.remove();activeDialog=null;busy=false;};
   const cancel=btn('닫기',()=>{if(!saving)close();});let saving=false,token=null;
-  const remove=btn('기억 영역 제거',()=>{input.value=stripMemory(input.value);remove.hidden=stripMemory(input.value)===input.value;});remove.hidden=true;
+  const refreshRemove=()=>{remove.hidden=!inputs.some(i=>stripMemory(i.value)!==i.value);};
+  const remove=btn('기억 영역 제거',()=>{for(const i of inputs)i.value=stripMemory(i.value);refreshRemove();});remove.hidden=true;
   const save=btn('저장',async()=>{
    if(saving||!token)return;saving=true;save.disabled=true;cancel.disabled=true;remove.disabled=true;
    info.textContent='저장 및 서버 재조회 중…';
-   try{const v=await request('save',{id,token,text:input.value});info.textContent=v.unchanged?'변경 없음':'서버 저장 및 재조회 확인 완료. 화면에 반영하려면 새로고침하세요.';token=null;input.disabled=true;remove.hidden=true;}
+   try{const v=await request('save',{id,token,texts:inputs.map(i=>i.value)});info.textContent=v.unchanged?'변경 없음':'서버 저장 및 재조회 확인 완료. 화면에 반영하려면 새로고침하세요.';token=null;for(const i of inputs)i.disabled=true;remove.hidden=true;}
    catch(e){info.textContent=e.message;token=null;}
    finally{saving=false;cancel.disabled=false;}
   });save.disabled=true;
-  row.append(remove,cancel,save);box.append(head,info,input,row);shadow.append(box);document.documentElement.append(outer);activeDialog=outer;
-  try{const result=await request('load',{id});if(activeDialog!==outer)return;token=result.token;input.value=result.text;input.disabled=false;save.disabled=false;remove.hidden=stripMemory(result.text)===result.text;info.textContent='선택한 AI 답변 원문 · 수정 후 저장';}
+  row.append(remove,cancel,save);box.append(head,info,fields,row);shadow.append(box);document.documentElement.append(outer);activeDialog=outer;
+  try{const result=await request('load',{id});if(activeDialog!==outer)return;token=result.token;
+   for(const part of result.parts){
+    const label=element('label',null,'display:block;color:#555;font-size:12px;');
+    label.append(element('div',part.narrator?'나레이션':part.speakerName,'font-weight:600;margin-bottom:5px;'));
+    const input=element('textarea',null,'width:100%;min-height:100px;max-height:55dvh;border:1px solid #e1e3e6;border-radius:8px;padding:10px;color:#333;background:#fafafa;resize:vertical;font:14px/1.6 system-ui;box-sizing:border-box;');
+    input.value=part.text;input.rows=Math.max(4,Math.min(12,Math.ceil(part.text.length/70)));input.setAttribute('aria-label',part.narrator?'나레이션':part.speakerName);input.addEventListener('input',refreshRemove);inputs.push(input);label.append(input);fields.append(label);
+   }
+   save.disabled=false;refreshRemove();info.textContent='화자와 순서는 유지하고 본문만 수정합니다.'+(result.parts.length>1?' 여러 항목 저장은 실험 기능입니다.':'');}
   catch(e){info.textContent=e.message;}
   finally{busy=false;}
  }
