@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.24
+// @version      1.1.25
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -8145,16 +8145,16 @@
     /* 삭제만 경고색. 별도 내보내기 버튼의 카카오 노랑은 유지한다. */
     html.${ACTIVE} #portal-container .kt-message-actions-sheet
       button.kt-message-action-danger {
-      color: #D94B4B !important;
-      background: #FFF4F4 !important;
+      color: #b66c70 !important;
+      background: #F6F8F9 !important;
     }
     html.${ACTIVE} #portal-container .kt-message-actions-sheet
       button.kt-message-action-danger :is(div,span,p,svg) {
-      color: #D94B4B !important;
+      color: #b66c70 !important;
     }
     html.${ACTIVE} #portal-container .kt-message-actions-sheet
       button.kt-message-action-danger:is(:hover,:active):not(:disabled) {
-      background: #FFEAEA !important;
+      background: #f5eded !important;
     }
 
     /* =========================================================
@@ -11082,3 +11082,213 @@ window.addEventListener('pagehide',()=>{if(saveTimer){clearTimeout(saveTimer);pe
 render();await installAssets();watchFrames();dockButton();connection();
 })();
 
+
+
+/* Message action-sheet editor. No separate Studio tab; no automatic writes.
+   Native session stays in the top page. The server can reject historical edits. */
+(function studioMessageEdit(){
+ 'use strict';
+ if(window.__ztsMessageEdit)return;window.__ztsMessageEdit=true;
+ const FRAME='https://frame.pingpong.ai',HOSTS=['https://zeta-ai.io','https://www.zeta-ai.io'],frame=location.origin===FRAME,topPage=!frame&&window===top;
+ if(!topPage&&!frame||frame&&window===top)return;
+ const channel='zts-message-edit-v1',api='https://api.zeta-ai.io';
+ const host=frame?new URLSearchParams(location.hash.slice(1)).get('host'):location.origin;
+ if(!HOSTS.includes(host))return;
+ const roomId=()=>location.pathname.match(/(?:^|\/)rooms\/([A-Za-z0-9_-]{1,100})(?:\/|$)/)?.[1]||'';
+ const validId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
+ const validMessage=v=>typeof v==='string'&&/^MESSAGE-\d+-[A-Za-z0-9_-]+$/.test(v)&&v.length<=100;
+ const frames=()=>[...document.querySelectorAll('iframe[src^="https://frame.pingpong.ai/v1/index.html"]')];
+ const norm=t=>String(t||'').replace(/\s+/g,' ').trim();
+ let transport=null,lastTarget=null,busy=false,activeDialog=null;
+ const nativeFetch=window.fetch.bind(window),sessions=new Map();
+ if(topPage){
+  const previous=window.fetch;
+  window.fetch=function(input,init){
+   try{
+    const u=new URL(typeof input==='string'?input:input?.url||String(input),location.href),r=u.pathname.match(/^\/v1\/rooms\/([A-Za-z0-9_-]+)\/messages(?:\/stream)?\/?$/)?.[1];
+    if(u.origin===api&&r&&r===roomId())transport={room:r,headers:new Headers(init?.headers??input?.headers??{}),credentials:init?.credentials??input?.credentials??'same-origin',mode:init?.mode??input?.mode??'cors'};
+   }catch(_){}
+   return previous.apply(this,arguments);
+  };
+ }
+ function sceneRequest(room){
+  for(const f of frames())for(let el=f;el;el=el.parentElement){
+   const key=Object.keys(el).find(k=>k.startsWith('__reactFiber$'));
+   for(let fiber=key&&el[key],n=0;fiber&&n<80;fiber=fiber.return,n++){
+    const p=fiber.memoizedProps;
+    if(p?.roomId===room&&typeof p.request==='function'&&typeof p.src==='string'&&p.src.startsWith(FRAME+'/'))return p.request;
+   }
+  }
+  return null;
+ }
+ async function apiCall(room,path,method='GET',body){
+  if(!topPage||room!==roomId())throw Error('대화방이 변경되었어요.');
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+  try{
+   let res;
+   const scene=sceneRequest(room);
+   if(method==='GET'&&scene)res=await scene({path,method,headers:{Accept:'application/json'}},{signal:controller.signal,redirect:'error'});
+   else if(transport?.room===room){
+    const headers=new Headers(transport.headers);headers.delete('Content-Length');
+    if(body!==undefined)headers.set('Content-Type','application/json');else headers.delete('Content-Type');
+    res=await nativeFetch(api+path,{method,headers,credentials:transport.credentials,mode:transport.mode,redirect:'error',signal:controller.signal,...(body===undefined?{}:{body:JSON.stringify(body)})});
+   }else if(scene&&method==='PUT'){
+    // Use the scene's existing authenticated request, not a separate credential.
+    res=await scene({path,method,headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)},{signal:controller.signal,redirect:'error'});
+   }else throw Error('제타 연결을 찾지 못했어요. 메시지를 불러온 뒤 다시 열어 주세요.');
+   if(!res?.ok)throw Error('제타 서버가 요청을 거절했어요 (HTTP '+(res?.status||'?')+').');
+   const reader=res.body?.getReader();if(!reader)throw Error('서버 응답 없음');
+   const decoder=new TextDecoder();let raw='',bytes=0;
+   try{for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>8*1024*1024){void reader.cancel().catch(()=>{});throw Error('응답이 너무 커요.');}raw+=decoder.decode(value,{stream:true});}return raw+decoder.decode();}
+   finally{try{reader.releaseLock();}catch(_){}}
+  }finally{clearTimeout(timer);}
+ }
+ async function loadMessage(room,id){
+  if(!validMessage(id))throw Error('메시지 위치 확인 실패');
+  const base='/v1/rooms/'+encodeURIComponent(room)+'/messages?';
+  for(const cursor of [room+':'+id,'']){
+   const query=new URLSearchParams({limit:'50'});if(cursor)query.set('cursor',cursor);
+   const raw=await apiCall(room,base+query);
+   const data=JSON.parse(raw);
+   if(!Array.isArray(data.messages))throw Error('제타 메시지 목록 형식 변경');
+   const m=data.messages.find(m=>m.id===id);
+   if(m){if(m.roomId&&m.roomId!==room)throw Error('대화방 불일치');return m;}
+  }
+  throw Error('선택한 메시지를 서버에서 찾지 못했어요.');
+ }
+ function editable(m){
+  const p=m?.contents;
+  if(!validId(m?.candidateId)||!validMessage(m?.id)||String(m.sender?.type||'').toUpperCase()==='USER'||!Array.isArray(p)||p.length!==1||p[0].type!=='TEXT'||typeof p[0].text!=='string'||!['NARRATOR','CENTER'].includes(String(p[0].position).toUpperCase())||m.plugins?.length||m.cyoa||m.voice||m.snapshotImage||m.facialImageUrl)return null;
+  if(/(?:^|\n)@[^:\n]{0,100}:/.test(p[0].text))return null;
+  return {id:m.id,candidateId:m.candidateId,text:p[0].text,position:p[0].position,speakerName:p[0].speakerName};
+ }
+ function equal(a,b,text){return a&&a.id===b.id&&a.candidateId===b.candidateId&&a.position===b.position&&a.speakerName===b.speakerName&&a.text===text;}
+ function safeDraft(t){return typeof t==='string'&&t.trim()&&t.length<=8000&&!/(?:^|\n)@[^:\n]{0,100}:/.test(t);}
+ async function backupOriginal(room,old,draft){
+  const key='zts.message-edit.backups.v1';let list=[];
+  try{list=JSON.parse(localStorage.getItem(key)||'[]');if(!Array.isArray(list))list=[];}catch(_){}
+  list.push({room,...old,draft,savedAt:new Date().toISOString()});
+  try{localStorage.setItem(key,JSON.stringify(list.slice(-20)));}catch(_){throw Error('원문 백업 저장 실패로 수정을 중단했어요.');}
+ }
+ async function operate(action,data,source){
+  const room=roomId();if(!room||!validMessage(data.id))throw Error('현재 메시지를 확인할 수 없어요.');
+  if(action==='load'){
+   const old=editable(await loadMessage(room,data.id));
+   if(!old)throw Error('현재는 단일 나레이션 AI 답변만 안전하게 수정할 수 있어요.');
+   const token=crypto.randomUUID();for(const [key,value] of sessions)if(Date.now()-value.at>600000)sessions.delete(key);
+   if(sessions.size>=12)sessions.delete(sessions.keys().next().value);
+   sessions.set(token,{source,room,old,at:Date.now()});
+   return {token,text:old.text};
+  }
+  if(action!=='save')throw Error('지원하지 않는 작업');
+  const session=sessions.get(data.token);
+  if(!session||session.source!==source||session.room!==room||session.old.id!==data.id||Date.now()-session.at>600000)throw Error('편집 세션 만료. 다시 열어 주세요.');
+  sessions.delete(data.token);
+  if(!safeDraft(data.text))throw Error('빈 내용, 화자 구문 또는 8,000자 초과 수정은 지원하지 않아요.');
+  if(data.text===session.old.text)return {unchanged:true};
+  const live=editable(await loadMessage(room,data.id));
+  if(!equal(live,session.old,session.old.text))throw Error('선택한 답변이 변경되어 저장을 중단했어요.');
+  if(!confirm('선택한 AI 답변을 실제 서버에서 수정할까요? 과거 메시지는 서버에서 거절할 수 있습니다.'))throw Error('수정 취소');
+  await backupOriginal(room,live,data.text);
+  const url='/v1/rooms/'+encodeURIComponent(room)+'/messages/'+encodeURIComponent(live.id)+'/candidates/'+encodeURIComponent(live.candidateId);
+  // A single attempt. Never retry a refused or ambiguous write.
+  await apiCall(room,url,'PUT',{requestId:crypto.randomUUID(),text:'@: '+data.text});
+  const verified=editable(await loadMessage(room,data.id));
+  if(!equal(verified,live,data.text))throw Error('저장 여부를 확인하지 못했어요. 원문 백업 유지. 재시도하기 전에 새로고침하세요.');
+  return {verified:true};
+ }
+ if(topPage)window.addEventListener('message',async e=>{
+  if(e.origin!==FRAME||e.data?.type!==channel||!frames().some(f=>f.contentWindow===e.source)||!e.ports[0])return;
+  const port=e.ports[0];
+  try{port.postMessage({ok:true,result:await operate(e.data.action,e.data,e.source)});}
+  catch(err){port.postMessage({ok:false,error:err.message||'편집 실패'});}
+  finally{port.close();}
+ });
+ function request(action,data){
+  if(topPage)return operate(action,data,window);
+  return new Promise((resolve,reject)=>{
+   const c=new MessageChannel(),timer=setTimeout(()=>{c.port1.close();reject(Error('제타 연결 응답 없음. 저장을 눌렀다면 먼저 새로고침해 확인하세요.'));},70000);
+   c.port1.onmessage=e=>{clearTimeout(timer);c.port1.close();e.data?.ok?resolve(e.data.result):reject(Error(e.data?.error||'편집 실패'));};
+   parent.postMessage({type:channel,action,...data},host,[c.port2]);
+  });
+ }
+ function targetFromEvent(e){
+  const el=e.target instanceof Element?e.target:e.target?.parentElement;
+  if(!el||!el.closest('[role="log"]')||el.closest('[data-capture-page]'))return null;
+  const bubble=el.closest('.message-context-menu-trigger,[data-sentry-component="NarratorBubble"],[data-sentry-component="ChatBubbleContainer"]');
+  if(!bubble||bubble.closest('[data-sentry-component="RightTextContent"],.bg-bubble-user'))return null;
+  const slide=bubble.closest('.swiper-slide');if(slide&&!slide.classList.contains('swiper-slide-active'))return null;
+  const body=bubble.closest('[id^="message-MESSAGE-"],[data-key^="message-MESSAGE-"]');
+  const id=String(body?.id?.startsWith('message-MESSAGE-')?body.id:body?.getAttribute('data-key')||'').replace(/^message-/,'');
+  return validMessage(id)?{id,at:Date.now()}:null;
+ }
+ for(const event of ['pointerdown','contextmenu','touchstart'])document.addEventListener(event,e=>{
+  if(e.target?.closest?.('#portal-container,#zts-inline-editor'))return;
+  lastTarget=targetFromEvent(e);
+ },{capture:true,passive:true});
+ function element(tag,txt,css){const e=document.createElement(tag);if(txt!==null)e.textContent=txt;if(css)e.style.cssText=css;return e;}
+ function hideMenu(sheet){
+  const layer=sheet.closest('.kt-message-actions-layer')||sheet.parentElement;
+  const backdrop=layer?.querySelector('[role="presentation"]');
+  if(backdrop instanceof HTMLElement)backdrop.click();
+ }
+ function stripMemory(t){
+  const marker='<!-- ZETA_LOCAL_MEMORY_V1\n',end='\nZETA_LOCAL_MEMORY_END -->',i=t.lastIndexOf(marker);
+  if(i<0||!t.endsWith(end)||t.indexOf(marker)!==i)return t;
+  return t.slice(0,i).replace(/\n\n$/,'');
+ }
+ async function openEditor(id,sheet){
+  if(busy||activeDialog)return;busy=true;
+  hideMenu(sheet);
+  const outer=element('div',null,'position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:#0006;padding:16px;');
+  outer.id='zts-inline-editor';const shadow=outer.attachShadow({mode:'open'});
+  const box=element('section',null,'width:min(100%,440px);max-height:88dvh;overflow:auto;border-radius:14px;background:#fff;padding:16px;color:#34383d;font:13px/1.6 system-ui;box-shadow:0 12px 42px #0003;');
+  const head=element('div','메시지 수정','font-size:16px;font-weight:600;margin-bottom:10px');
+  const info=element('p','서버에서 원문을 불러오는 중…','color:#777;margin:0 0 10px;white-space:pre-wrap;');
+  const input=element('textarea',null,'width:100%;min-height:230px;max-height:55dvh;border:1px solid #e1e3e6;border-radius:8px;padding:10px;color:#333;background:#fafafa;resize:vertical;font:14px/1.6 system-ui;box-sizing:border-box;');
+  input.disabled=true;input.setAttribute('aria-label','메시지 원문');
+  const row=element('div',null,'display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px');
+  const btn=(label,fn)=>{const b=element('button',label,'border:0;border-radius:8px;background:#f0f1f2;color:#41454b;padding:9px 13px;cursor:pointer;font:13px system-ui;');b.type='button';b.onclick=fn;return b;};
+  const close=()=>{outer.remove();activeDialog=null;busy=false;};
+  const cancel=btn('닫기',()=>{if(!saving)close();});let saving=false,token=null;
+  const remove=btn('기억 영역 제거',()=>{input.value=stripMemory(input.value);remove.hidden=stripMemory(input.value)===input.value;});remove.hidden=true;
+  const save=btn('저장',async()=>{
+   if(saving||!token)return;saving=true;save.disabled=true;cancel.disabled=true;remove.disabled=true;
+   info.textContent='저장 및 서버 재조회 중…';
+   try{const v=await request('save',{id,token,text:input.value});info.textContent=v.unchanged?'변경 없음':'서버 저장 및 재조회 확인 완료. 화면에 반영하려면 새로고침하세요.';token=null;input.disabled=true;remove.hidden=true;}
+   catch(e){info.textContent=e.message;token=null;}
+   finally{saving=false;cancel.disabled=false;}
+  });save.disabled=true;
+  row.append(remove,cancel,save);box.append(head,info,input,row);shadow.append(box);document.documentElement.append(outer);activeDialog=outer;
+  try{const result=await request('load',{id});if(activeDialog!==outer)return;token=result.token;input.value=result.text;input.disabled=false;save.disabled=false;remove.hidden=stripMemory(result.text)===result.text;info.textContent='선택한 AI 답변 원문 · 수정 후 저장';}
+  catch(e){info.textContent=e.message;}
+  finally{busy=false;}
+ }
+ const css=element('style',null);css.textContent='#portal-container .kt-message-actions-sheet button.kt-message-action-danger,#portal-container .kt-message-actions-sheet button.kt-message-action-danger :is(svg,span,div,p){color:#b66c70!important}#portal-container .kt-message-actions-sheet button.kt-message-action-danger svg{stroke:currentColor!important}';
+ document.documentElement.append(css);
+ function addMenu(){
+  const portal=document.getElementById('portal-container');if(!portal)return;
+  const sheets=[...portal.querySelectorAll('.kt-message-actions-sheet')];
+  // Match the native action group even if base theme marking has not run yet.
+  for(const sheet of sheets){
+   const buttons=[...sheet.querySelectorAll('button')],del=buttons.find(b=>norm(b.textContent)==='삭제');
+   if(!del)continue;
+   del.classList.add('kt-message-action-danger');
+   const existing=sheet.querySelector('[data-zts-message-edit]');
+   const hasNative=buttons.some(b=>!b.hasAttribute('data-zts-message-edit')&&norm(b.textContent)==='수정');
+   if(hasNative||!lastTarget||Date.now()-lastTarget.at>20000){existing?.remove();continue;}
+   if(existing)continue;
+   const target=lastTarget.id;
+   const edit=del.cloneNode(true);edit.type='button';edit.removeAttribute('id');edit.removeAttribute('aria-label');edit.removeAttribute('title');edit.removeAttribute('data-testid');edit.classList.remove('kt-message-action-danger');edit.setAttribute('data-zts-message-edit','');edit.setAttribute('aria-label','수정');
+   const walker=document.createTreeWalker(edit,NodeFilter.SHOW_TEXT);let n;
+   while(n=walker.nextNode())if(norm(n.nodeValue)==='삭제')n.nodeValue=n.nodeValue.replace('삭제','수정');
+   const svg=edit.querySelector('svg');
+   if(svg){svg.replaceChildren();svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d','M12 20h9M16 4l4 4M4 20l4-1 12-12-4-4L4 15z');svg.append(path);}
+   edit.onclick=e=>{e.preventDefault();e.stopPropagation();if(lastTarget?.id!==target)return;openEditor(target,sheet);};
+   del.parentElement.insertBefore(edit,del);
+  }
+ }
+ let queued=false;
+ new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;addMenu();});}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
+ addMenu();
+})();
