@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.26
+// @version      1.1.27
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -11171,6 +11171,23 @@ render();await installAssets();watchFrames();dockButton();connection();
   return {id:m.id,candidateId:m.candidateId,parts};
  }
  function equal(a,b,texts){return !!a&&a.id===b.id&&a.candidateId===b.candidateId&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p.position===b.parts[i].position&&p.speakerName===b.parts[i].speakerName&&p.text===texts[i]);}
+
+ function editPrefix(p){return '@'+(p.narrator?'':p.speakerName)+': ';}
+ function editorText(parts){return parts.map(p=>editPrefix(p)+p.text).join('\n');}
+ function parseEditorText(value,parts){
+  if(typeof value!=='string'||!parts.length)return null;
+  const matches=[...value.matchAll(/(?:^|\n)@([^:\r\n]{0,100}): /g)];
+  if(matches.length!==parts.length||matches[0]?.index!==0)return null;
+  const out=[];
+  for(let i=0;i<matches.length;i++){
+   const m=matches[i],prefix=editPrefix(parts[i]);
+   if(m[0].replace(/^\n/,'')!==prefix)return null;
+   const start=m.index+m[0].length,end=i+1<matches.length?matches[i+1].index:value.length;
+   out.push(value.slice(start,end));
+  }
+  return out;
+ }
+
  function makeEditWire(old,texts){
   if(!Array.isArray(texts)||texts.length!==old.parts.length||texts.some(t=>typeof t!=='string'||!t.trim()||/(?:^|\n)@[^:\n]{0,100}:/.test(t)))return null;
   // The observed native editor uses @speaker: text. Multi-part ordering still requires live verification.
@@ -11255,35 +11272,36 @@ render();await installAssets();watchFrames();dockButton();connection();
  async function openEditor(id,sheet){
   if(busy||activeDialog)return;busy=true;
   hideMenu(sheet);
-  const outer=element('div',null,'position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:#0006;padding:16px;');
+  const outer=element('div',null,'position:fixed;inset:0;z-index:2147483647;display:flex;justify-content:center;align-items:flex-end;pointer-events:none;');
   outer.id='zts-inline-editor';const shadow=outer.attachShadow({mode:'open'});
-  const box=element('section',null,'width:min(100%,440px);max-height:88dvh;overflow:auto;border-radius:14px;background:#fff;padding:16px;color:#34383d;font:13px/1.6 system-ui;box-shadow:0 12px 42px #0003;');
-  const head=element('div','메시지 수정','font-size:16px;font-weight:600;margin-bottom:10px');
-  const info=element('p','서버에서 원문을 불러오는 중…','color:#777;margin:0 0 10px;white-space:pre-wrap;');
-  const fields=element('div',null,'display:grid;gap:12px;');const inputs=[];
-  const row=element('div',null,'display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px');
-  const btn=(label,fn)=>{const b=element('button',label,'border:0;border-radius:8px;background:#f0f1f2;color:#41454b;padding:9px 13px;cursor:pointer;font:13px system-ui;');b.type='button';b.onclick=fn;return b;};
+  const style=element('style',null);style.textContent=':host{font:14px/1.55 system-ui}*{box-sizing:border-box}button{font:inherit;border:0;cursor:pointer}button:disabled{opacity:.45;cursor:default}textarea:focus,button:focus-visible{outline:none}button:hover:not(:disabled){filter:brightness(.96)}';
+  const box=element('section',null,'pointer-events:auto;width:min(100%,480px);height:min(54dvh,480px);min-height:min(220px,60dvh);max-height:85dvh;display:flex;flex-direction:column;background:#fff;color:#26343c;border-radius:16px 16px 0 0;box-shadow:0 -5px 22px #0002;overflow:hidden;padding-bottom:env(safe-area-inset-bottom,0px);');
+  const handle=element('button',null,'flex:none;width:100%;height:28px;background:transparent;display:grid;place-items:center;touch-action:none;cursor:ns-resize;');handle.type='button';handle.setAttribute('aria-label','Resize edit area');handle.append(element('span',null,'width:32px;height:4px;background:#a5afb5;border-radius:4px;'));
+  handle.addEventListener('pointerdown',e=>{handle.setPointerCapture(e.pointerId);const y=e.clientY,h=box.getBoundingClientRect().height;const move=ev=>{const max=(window.visualViewport?.height||innerHeight)*.85;box.style.height=Math.max(Math.min(220,max),Math.min(max,h+y-ev.clientY))+'px';};const stop=()=>{handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',stop);handle.removeEventListener('pointercancel',stop);};handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',stop);handle.addEventListener('pointercancel',stop);});
+  const info=element('p','원문 불러오는 중…','flex:none;margin:0;padding:0 16px 6px;color:#8b9298;font-size:12px;white-space:pre-wrap;'); 
+  const input=element('textarea',null,'flex:1;min-height:0;width:100%;display:block;padding:6px 16px 16px;background:transparent;color:#26343c;border:0;resize:none;outline:none;font:14px/1.65 system-ui;overflow:auto;');input.disabled=true;input.name='message';input.setAttribute('aria-label','내용 수정하기');input.spellcheck=false;
+  const row=element('div',null,'display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid #e5e8ea;flex:none;');
+  const btn=(label,aria,fn)=>{const b=element('button',label,'border-radius:9px;background:#e9edf0;color:#53636c;min-width:36px;height:36px;padding:0 10px;');b.type='button';b.setAttribute('aria-label',aria);b.onclick=fn;return b;};
+  let saving=false,token=null,parts=[];
   const close=()=>{outer.remove();activeDialog=null;busy=false;};
-  const cancel=btn('닫기',()=>{if(!saving)close();});let saving=false,token=null;
-  const refreshRemove=()=>{remove.hidden=!inputs.some(i=>stripMemory(i.value)!==i.value);};
-  const remove=btn('기억 영역 제거',()=>{for(const i of inputs)i.value=stripMemory(i.value);refreshRemove();});remove.hidden=true;
-  const save=btn('저장',async()=>{
-   if(saving||!token)return;saving=true;save.disabled=true;cancel.disabled=true;remove.disabled=true;
-   info.textContent='저장 및 서버 재조회 중…';
-   try{const v=await request('save',{id,token,texts:inputs.map(i=>i.value)});info.textContent=v.unchanged?'변경 없음':'서버 저장 및 재조회 확인 완료. 화면에 반영하려면 새로고침하세요.';token=null;for(const i of inputs)i.disabled=true;remove.hidden=true;}
-   catch(e){info.textContent=e.message;token=null;}
-   finally{saving=false;cancel.disabled=false;}
-  });save.disabled=true;
-  row.append(remove,cancel,save);box.append(head,info,fields,row);shadow.append(box);document.documentElement.append(outer);activeDialog=outer;
-  try{const result=await request('load',{id});if(activeDialog!==outer)return;token=result.token;
-   for(const part of result.parts){
-    const label=element('label',null,'display:block;color:#555;font-size:12px;');
-    label.append(element('div',part.narrator?'나레이션':part.speakerName,'font-weight:600;margin-bottom:5px;'));
-    const input=element('textarea',null,'width:100%;min-height:100px;max-height:55dvh;border:1px solid #e1e3e6;border-radius:8px;padding:10px;color:#333;background:#fafafa;resize:vertical;font:14px/1.6 system-ui;box-sizing:border-box;');
-    input.value=part.text;input.rows=Math.max(4,Math.min(12,Math.ceil(part.text.length/70)));input.setAttribute('aria-label',part.narrator?'나레이션':part.speakerName);input.addEventListener('input',refreshRemove);inputs.push(input);label.append(input);fields.append(label);
-   }
-   save.disabled=false;refreshRemove();info.textContent='화자와 순서는 유지하고 본문만 수정합니다.'+(result.parts.length>1?' 여러 항목 저장은 실험 기능입니다.':'');}
-  catch(e){info.textContent=e.message;}
+  const cancel=btn('✕','Cancel editing',()=>{if(!saving)close();});
+  const star=btn('*','Insert asterisk',()=>{if(input.disabled)return;const start=input.selectionStart,end=input.selectionEnd;input.setRangeText('*'+input.value.slice(start,end)+'*',start,end,'end');if(start===end)input.setSelectionRange(start+1,start+1);input.focus();refresh();});star.disabled=true;
+  const count=element('span','0 / 8000','margin-left:auto;color:#90989d;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;');
+  const remove=btn('기억 제거','기억 영역 제거',()=>{const texts=parseEditorText(input.value,parts);if(!texts)return;input.value=editorText(parts.map((p,i)=>({...p,text:stripMemory(texts[i])})));refresh();});remove.hidden=true;
+  const save=btn('✓','Save edit',async()=>{
+   if(saving||!token)return;
+   const texts=parseEditorText(input.value,parts);
+   if(!texts||makeEditWire({parts},texts)===null){info.hidden=false;info.textContent='화자 표기와 순서를 유지하고 8,000자 이하로 수정하세요.';return;}
+   saving=true;input.disabled=true;cancel.disabled=true;star.disabled=true;save.disabled=true;remove.disabled=true;info.hidden=false;info.textContent='저장 및 재조회 중…';
+   try{const result=await request('save',{id,token,texts});token=null;info.textContent=result.unchanged?'변경 없음':'서버 저장 및 재조회 확인 완료. 새로고침하면 반영됩니다.';}
+   catch(e){info.textContent=e.message;token=null;input.disabled=false;}
+   finally{saving=false;cancel.disabled=false;refresh();}
+  });save.style.cssText+='background:var(--kt-yellow,#fee500);color:#242424;font-size:19px;font-weight:600;';save.disabled=true;
+  function refresh(){const texts=parseEditorText(input.value,parts),valid=!!texts&&makeEditWire({parts},texts)!==null;count.textContent=input.value.length.toLocaleString()+' / 8,000';count.style.color=input.value.length>8000?'#b66c70':'#90989d';remove.hidden=!texts?.some(t=>stripMemory(t)!==t);remove.disabled=saving||!token;star.disabled=saving||input.disabled;save.disabled=saving||!token||!valid;}
+  input.addEventListener('input',refresh);
+  row.append(cancel,star,remove,count,save);box.append(handle,info,input,row);shadow.append(style,box);document.documentElement.append(outer);activeDialog=outer;
+  try{const result=await request('load',{id});if(activeDialog!==outer)return;token=result.token;parts=result.parts;input.value=editorText(parts);input.disabled=false;info.hidden=true;refresh();}
+  catch(e){info.hidden=false;info.textContent=e.message;}
   finally{busy=false;}
  }
  const css=element('style',null);css.textContent='#portal-container .kt-message-actions-sheet button.kt-message-action-danger,#portal-container .kt-message-actions-sheet button.kt-message-action-danger :is(svg,span,div,p){color:#b66c70!important}#portal-container .kt-message-actions-sheet button.kt-message-action-danger svg{stroke:currentColor!important}';
