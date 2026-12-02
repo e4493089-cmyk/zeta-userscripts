@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.36
+// @version      1.1.37
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -10547,7 +10547,6 @@
         clearProfileEditMarkers();
         clearSavedRoomMarkers();
         markBookmarkPage();
-        markSavedTitlePopup();
         return;
       }
 
@@ -10557,7 +10556,6 @@
         clearProfileEditMarkers();
         clearBookmarkMarkers();
         clearSavedRoomMarkers();
-        markSavedTitlePopup();
         return;
       }
 
@@ -10567,7 +10565,6 @@
         clearProfileEditMarkers();
         clearBookmarkMarkers();
         markSavedRoomPage();
-        markSavedTitlePopup();
         return;
       }
 
@@ -10900,7 +10897,7 @@ const B=`:is(${U},${C})`;
 const AV=':is([data-sentry-component="LeftProfile"],[data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button:has(>img.rounded-full),.shrink-0:has(>img.rounded-full))';
 
 // Local-only character avatar, one image per chat room, stored separately from theme presets.
-let roomAvatarKey=null,roomAvatarRecord=null,roomAvatarURL='',roomAvatarToken='',roomAvatarLoading=false,roomAvatarRead=0;
+let roomAvatarKey=null,roomAvatarRecord=null,renderedRoomAvatar=null,roomAvatarURL='',roomAvatarToken='',roomAvatarLoading=false,roomAvatarRead=0;
 const ROOM_AVATAR_STYLE='zts-room-avatar-style';
 function currentRoomAvatarKey(path=location.pathname){
  const match=/^\/[^/]+\/rooms\/([^/]+)\/?$/.exec(path);
@@ -10909,10 +10906,15 @@ function currentRoomAvatarKey(path=location.pathname){
 function validRoomAvatar(a){return !!a&&typeof a.token==='string'&&a.token.length>0&&a.blob instanceof Blob&&a.blob.size>0&&a.blob.size<=8*1024*1024&&/^image\/(png|jpeg|webp|gif)$/.test(a.blob.type);}
 function showRoomAvatar(record){
  const a=validRoomAvatar(record)?record:null,token=a?.token||'';
- if(token===roomAvatarToken&&!!roomAvatarURL===!!a&&(!a||document.getElementById(ROOM_AVATAR_STYLE)))return;
- if(roomAvatarURL)URL.revokeObjectURL(roomAvatarURL);
- roomAvatarToken=token;roomAvatarURL=a?URL.createObjectURL(a.blob):'';
+ renderedRoomAvatar=a;
  let style=document.getElementById(ROOM_AVATAR_STYLE);
+ const unchanged=token===roomAvatarToken&&!!roomAvatarURL===!!a;
+ if(unchanged&&(!a||style))return;
+ if(!unchanged){
+  const previous=roomAvatarURL;
+  roomAvatarURL=a?URL.createObjectURL(a.blob):'';roomAvatarToken=token;
+  if(previous)URL.revokeObjectURL(previous);
+ }
  if(!roomAvatarURL){style?.remove();return;}
  const left=':is([data-sentry-component="LeftMessage"],[data-sentry-component="LeftContentView"],.flex:has(> [data-sentry-component="LeftTextContent"]),.flex:has(> .flex-col:has(> .relative .self-start.bg-gray-sub1)))';
  const av=':is([data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button:has(>img.rounded-full),.shrink-0:has(>img.rounded-full))';
@@ -11033,6 +11035,7 @@ window.__ztsBasePalette=source=>{
  return paletteResult;
 };
 function paint(){
+ if(renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE))showRoomAvatar(renderedRoomAvatar);
  document.documentElement.classList.toggle('zts-enabled',config.enabled);
  window.__ztsBaseEnabled=config.enabled;window.__ztsBaseRefreshStyle?.();
  let el=document.getElementById(STYLE);if(!el){el=document.createElement('style');el.id=STYLE;document.documentElement.append(el);}const nextCSS=css();if(el.textContent!==nextCSS)el.textContent=nextCSS;
@@ -11103,14 +11106,14 @@ function sendRoomAvatar(target,force=false){
 }
 function sendInitialState(target){sentAssets.delete(target);sendState(target);sendRoomAvatar(target,true);}
 function changed(){config=sanitize(config);installAssets();save();clearTimeout(frameTimer);frameTimer=setTimeout(()=>frameElements().forEach(f=>sendState(f.contentWindow)),100);}
-const seen=new WeakSet(),frameDocked=new WeakMap();let lastAck=0;
+const seen=new WeakSet(),frameDocked=new WeakMap();let lastAck=0,frameHasState=false;
 window.addEventListener('message',event=>{const d=event.data;if(!d||d.type!==CHANNEL)return;
  if(TOP&&event.origin===FRAME&&frameElements().some(f=>f.contentWindow===event.source)){
   if(d.action==='ready'){sendInitialState(event.source);}if(d.action==='ack'){lastAck=Date.now();frameDocked.set(event.source,!!d.docked);connection();dockButton();}if(d.action==='capture'){frameCapture.set(event.source,!!d.active);dockButton();}if(d.action==='open')openPanel();
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='room-avatar'){
   showRoomAvatar(d.roomAvatar);
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='state'){
-  config=sanitize(d.config);if(Object.hasOwn(d,'roomAvatar'))showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
+  config=sanitize(d.config);if(Object.hasOwn(d,'roomAvatar'))showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';frameHasState=true;installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
  }});
 function validateAssets(list){if(!Array.isArray(list))return [];let size=0;return list.slice(0,20).filter(a=>{if(!a||!/^asset-[a-z0-9-]{1,80}$/.test(a.id)||!(a.blob instanceof Blob)||!['image','font'].includes(a.kind))return false;size+=a.blob.size;return size<=30*1024*1024&&a.blob.size<=12*1024*1024;}).map(a=>({id:a.id,kind:a.kind,name:String(a.name).slice(0,100),blob:a.blob}));}
 function connection(){if(!shadow)return;const frames=frameElements();shadow.getElementById('connection').textContent=frames.length?(Date.now()-lastAck<20000?'채팅 화면 연결됨':'채팅 연결 대기 · 안 바뀌면 Safari의 기타 웹사이트 권한을 허용하세요.'):'제타 채팅방을 열면 실제 화면에 반영돼요.';}
@@ -11147,7 +11150,7 @@ function dockButton(){
  if(shadow)shadow.getElementById('launcher').hidden=true;
  return !!model;
 }
-if(isFrame){function ready(){dockButton();for(const origin of HOSTS)parent.postMessage({type:CHANNEL,action:'ready'},origin);}ready();window.addEventListener('pageshow',ready);let count=0;const timer=setInterval(()=>{ready();if(++count===8)clearInterval(timer);},1500);let queued=false,lastChat=document.querySelector(chat);new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;const currentChat=document.querySelector(chat);if(currentChat!==lastChat){lastChat=currentChat;if(currentChat)ready();}if(!document.getElementById(STYLE)||!document.documentElement.classList.contains('zts-enabled')&&config.enabled)schedulePaint();const before=!!dock?.isConnected;const now=dockButton();if(before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'ack',docked:now},o);});}).observe(document.documentElement,{childList:true,subtree:true});return;}
+if(isFrame){function ready(){dockButton();for(const origin of HOSTS)parent.postMessage({type:CHANNEL,action:'ready'},origin);}ready();window.addEventListener('pageshow',ready);let count=0;const timer=setInterval(()=>{if(frameHasState||++count>8){clearInterval(timer);return;}ready();},1500);let queued=false,lastChat=document.querySelector(chat);new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;const currentChat=document.querySelector(chat);if(currentChat!==lastChat){lastChat=currentChat;if(currentChat)ready();}if(!document.getElementById(STYLE)||renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE)||!document.documentElement.classList.contains('zts-enabled')&&config.enabled)schedulePaint();const before=!!dock?.isConnected;const now=dockButton();if(before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'ack',docked:now},o);});}).observe(document.documentElement,{childList:true,subtree:true});return;}
 try{const saved=await readSaved();if(saved){config=sanitize(saved.config);assets=validateAssets(saved.assets);presets=sanitizePresets(saved.presets);}}catch{ /* Editor remains usable; saving reports the failure. */ }
 function node(tag,text,attributes={}){const el=document.createElement(tag);if(text!==null)el.textContent=text;for(const [k,v]of Object.entries(attributes))el.setAttribute(k,v);return el;}
 function button(text,fn){const b=node('button',text,{type:'button'});b.addEventListener('click',fn);return b;}
@@ -11345,7 +11348,7 @@ function render(){for(const b of shadow.querySelectorAll('[data-tab]'))b.setAttr
  const resetRow=node('div',null,{class:'row reset-row'});content.append(resetRow);resetRow.append(button('기본값으로 되돌리기',()=>{for(const key of GROUPS[activeTab][1])config[key]=DEFAULT[key];config._custom=config._custom.filter(k=>!GROUPS[activeTab][1].includes(k));if(activeTab==='background')config.image='none';changed();render();}));}
 function watchFrames(){refreshRoomAvatar();for(const f of frameElements()){if(seen.has(f))continue;seen.add(f);f.addEventListener('load',()=>sendInitialState(f.contentWindow));sendInitialState(f.contentWindow);}}
 let structureQueued=false;
-new MutationObserver(records=>{if(!records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1)))return;if(structureQueued)return;structureQueued=true;requestAnimationFrame(()=>{structureQueued=false;watchFrames();dockButton();if(!host.isConnected)document.documentElement.append(host);if(!document.getElementById(STYLE))paint();});}).observe(document.documentElement,{childList:true,subtree:true});
+new MutationObserver(records=>{if(!records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1)))return;if(structureQueued)return;structureQueued=true;requestAnimationFrame(()=>{structureQueued=false;watchFrames();dockButton();if(!host.isConnected)document.documentElement.append(host);if(!document.getElementById(STYLE)||renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE))paint();});}).observe(document.documentElement,{childList:true,subtree:true});
 window.addEventListener('pageshow',()=>{watchFrames();paint();dockButton();frameElements().forEach(f=>sendInitialState(f.contentWindow));});
 window.addEventListener('pagehide',()=>{if(saveTimer)enqueueThemeSave();});
 refreshRoomAvatar();render();await installAssets();watchFrames();dockButton();connection();
