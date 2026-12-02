@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.33
+// @version      1.1.34
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -10880,6 +10880,87 @@ const U=':is([data-sentry-component="RightTextContent"] [data-sentry-component="
 const C=':is([data-sentry-component="LeftTextContent"] [data-sentry-component="ChatBubbleContainer"],.message-context-menu-trigger.self-start.bg-gray-sub1,.self-start.bg-white)';
 const B=`:is(${U},${C})`;
 const AV=':is([data-sentry-component="LeftProfile"],[data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button:has(>img.rounded-full),.shrink-0:has(>img.rounded-full))';
+
+// Local-only character avatar, one image per chat room, stored separately from theme presets.
+let roomAvatarKey=null,roomAvatarRecord=null,roomAvatarURL='',roomAvatarToken='',roomAvatarLoading=false,roomAvatarRead=0;
+const ROOM_AVATAR_STYLE='zts-room-avatar-style';
+function currentRoomAvatarKey(path=location.pathname){
+ const match=/^\/[^/]+\/rooms\/([^/]+)\/?$/.exec(path);
+ return match?'avatar:room:'+match[1]:null;
+}
+function validRoomAvatar(a){return !!a&&typeof a.token==='string'&&a.token.length>0&&a.blob instanceof Blob&&a.blob.size>0&&a.blob.size<=8*1024*1024&&/^image\/(png|jpeg|webp|gif)$/.test(a.blob.type);}
+function showRoomAvatar(record){
+ const a=validRoomAvatar(record)?record:null,token=a?.token||'';
+ if(token===roomAvatarToken&&!!roomAvatarURL===!!a&&(!a||document.getElementById(ROOM_AVATAR_STYLE)))return;
+ if(roomAvatarURL)URL.revokeObjectURL(roomAvatarURL);
+ roomAvatarToken=token;roomAvatarURL=a?URL.createObjectURL(a.blob):'';
+ let style=document.getElementById(ROOM_AVATAR_STYLE);
+ if(!roomAvatarURL){style?.remove();return;}
+ const left=':is([data-sentry-component="LeftMessage"],[data-sentry-component="LeftContentView"],.flex:has(> [data-sentry-component="LeftTextContent"]),.flex:has(> .flex-col:has(> .relative .self-start.bg-gray-sub1)))';
+ const av=':is([data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button:has(>img.rounded-full),.shrink-0:has(>img.rounded-full))';
+ const root='html.zts-enabled.zts-enabled.zts-enabled '+chat+' ';
+ const excluded=':not('+B+' *):not([data-sentry-component="RightProfile"] *):not([data-sentry-component="RightTextContent"] *)';
+ const selectors=[root+'[data-sentry-component="LeftProfile"] img',root+'img[data-sentry-component="LeftProfile"]',root+left+' '+av+' img',root+left+' img[data-testid="message-avatar"]',root+left+' > img.rounded-full'].map(q=>q+excluded);
+ if(!style){style=document.createElement('style');style.id=ROOM_AVATAR_STYLE;document.documentElement.append(style);}
+ style.textContent=selectors.join(',')+'{content:url("'+roomAvatarURL+'")!important;object-fit:cover!important;object-position:center!important;}';
+}
+async function readRoomAvatar(key){
+ const database=await db();
+ return new Promise((resolve,reject)=>{const req=database.transaction('data').objectStore('data').get(key);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+}
+async function writeRoomAvatar(key,value){
+ const database=await db();
+ return new Promise((resolve,reject)=>{const tx=database.transaction('data','readwrite'),store=tx.objectStore('data');if(value)store.put(value,key);else store.delete(key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('프로필 사진 저장을 완료하지 못했어요.'));});
+}
+function syncRoomAvatar(record){
+ roomAvatarRecord=validRoomAvatar(record)?record:null;showRoomAvatar(roomAvatarRecord);
+ frameElements().forEach(f=>sendState(f.contentWindow));
+}
+function refreshRoomAvatar(){
+ if(!TOP)return;
+ const key=currentRoomAvatarKey();if(key===roomAvatarKey)return;
+ roomAvatarKey=key;const read=++roomAvatarRead;roomAvatarLoading=!!key;syncRoomAvatar(null);
+ const refreshUI=()=>{if(shadow&&activeTab==='profile'&&!shadow.getElementById('panel').hidden)render();};
+ refreshUI();
+ if(!key)return;
+ readRoomAvatar(key).then(a=>{if(read!==roomAvatarRead||currentRoomAvatarKey()!==key)return;roomAvatarLoading=false;syncRoomAvatar(a);refreshUI();}).catch(()=>{if(read!==roomAvatarRead)return;roomAvatarLoading=false;refreshUI();status('프로필 사진을 불러오지 못했어요.');});
+}
+function renderRoomAvatar(){
+ const wrap=node('div',null,{class:'room-avatar-box'});
+ wrap.append(node('strong','상대방 프로필 사진'));
+ const key=currentRoomAvatarKey();
+ if(!key){wrap.append(node('p','대화방에서 변경할 수 있어요.',{class:'note'}));content.append(wrap);return;}
+ if(roomAvatarLoading||key!==roomAvatarKey){wrap.append(node('p','불러오는 중…',{class:'note'}));content.append(wrap);return;}
+ const row=node('div',null,{class:'room-avatar-row'}),preview=node('div',null,{class:'room-avatar-preview'});
+ preview.style.borderRadius=config.avatarRadius+'%';
+ if(roomAvatarURL){preview.append(node('img',null,{alt:'변경한 상대방 프로필 사진',src:roomAvatarURL}));}else{preview.textContent='기본';}
+ const info=node('div',null,{class:'room-avatar-info'});info.append(node('span',roomAvatarRecord?.name||'원래 프로필 사진',{class:'room-avatar-name'}),node('small','이 대화방 · 내 화면에만 적용'));
+ const input=node('input',null,{type:'file',accept:'image/png,image/jpeg,image/webp,image/gif','aria-label':'상대방 프로필 사진 변경'});input.hidden=true;
+ const pick=button(roomAvatarRecord?'변경':'사진 추가',()=>input.click());
+ const reset=button('원본으로',run(async()=>{
+  if(currentRoomAvatarKey()!==key)throw Error('대화방이 바뀌었어요. 다시 시도해 주세요.');
+  reset.disabled=pick.disabled=true;
+  try{await writeRoomAvatar(key,null);if(currentRoomAvatarKey()===key){++roomAvatarRead;roomAvatarLoading=false;syncRoomAvatar(null);if(activeTab==='profile')render();}status('원래 프로필 사진으로 되돌렸어요.');}finally{reset.disabled=pick.disabled=false;}
+ }));
+ input.addEventListener('change',run(async()=>{
+  const file=input.files?.[0];if(!file)return;
+  pick.disabled=reset.disabled=true;
+  try{
+   if(currentRoomAvatarKey()!==key)throw Error('대화방이 바뀌었어요. 다시 시도해 주세요.');
+   if(!/^image\/(png|jpeg|webp|gif)$/.test(file.type)||!file.size)throw Error('PNG·JPG·WebP·GIF 이미지를 선택하세요.');
+   if(file.size>8*1024*1024)throw Error('8MB 이하의 이미지를 선택하세요.');
+   const url=URL.createObjectURL(file);
+   try{await new Promise((resolve,reject)=>{const im=new Image();im.onload=resolve;im.onerror=()=>reject(Error('이미지를 읽지 못했어요.'));im.src=url;});}finally{URL.revokeObjectURL(url);}
+   if(currentRoomAvatarKey()!==key)throw Error('대화방이 바뀌었어요. 다시 시도해 주세요.');
+   const record={token:crypto.randomUUID(),name:String(file.name).slice(0,100),blob:file};
+   await writeRoomAvatar(key,record);
+   if(currentRoomAvatarKey()===key){++roomAvatarRead;roomAvatarLoading=false;syncRoomAvatar(record);if(activeTab==='profile')render();}
+   status('이 대화방의 상대방 프로필 사진을 변경했어요.');
+  }finally{input.value='';pick.disabled=reset.disabled=false;}
+ }));
+ row.append(preview,info,input,pick);if(roomAvatarRecord)row.append(reset);wrap.append(row);content.append(wrap);
+}
+
 const family=id=>loadedFonts.has(id)?`"zts-${id}",system-ui,sans-serif`:'system-ui,-apple-system,sans-serif';
 const rgba=(hex,alpha)=>`rgba(${[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(',')},${alpha/100})`;
 function css(){
@@ -10973,14 +11054,14 @@ async function installAssets(){const signature=assets.map(a=>a.id).join('|')+'|'
  await Promise.all(assets.filter(a=>a.kind==='font').map(async a=>{try{const face=new FontFace('zts-'+a.id,await a.blob.arrayBuffer());await face.load();if(generation!==revision)return;document.fonts.add(face);fontFaces.push(face);loadedFonts.add(a.id);}catch{status('사용할 수 없는 폰트가 있어요. 다른 파일로 교체하세요.');}}));schedulePaint();}
 function frameElements(){return [...document.querySelectorAll('iframe')].filter(f=>{try{return new URL(f.src).origin===FRAME&&!f.hidden&&f.getAttribute('aria-hidden')!=='true'&&getComputedStyle(f).display!=='none'&&getComputedStyle(f).visibility!=='hidden'&&f.getClientRects().length>0;}catch{return false;}});}
 const sentAssets=new WeakMap();
-function sendState(target){try{const key=assets.map(a=>a.id).join('|');const payload={type:CHANNEL,action:'state',config};if(sentAssets.get(target)!==key){payload.assets=assets;sentAssets.set(target,key);}target.postMessage(payload,FRAME);}catch{status('채팅 화면에 설정을 전달하지 못했어요. 새로고침해 주세요.');}}
+function sendState(target){try{const key=assets.map(a=>a.id).join('|');const payload={type:CHANNEL,action:'state',config,roomAvatar:currentRoomAvatarKey()===roomAvatarKey?roomAvatarRecord:null};if(sentAssets.get(target)!==key){payload.assets=assets;sentAssets.set(target,key);}target.postMessage(payload,FRAME);}catch{status('채팅 화면에 설정을 전달하지 못했어요. 새로고침해 주세요.');}}
 function changed(){config=sanitize(config);installAssets();save();clearTimeout(frameTimer);frameTimer=setTimeout(()=>frameElements().forEach(f=>sendState(f.contentWindow)),100);}
 const seen=new WeakSet(),frameDocked=new WeakMap();let lastAck=0;
 window.addEventListener('message',event=>{const d=event.data;if(!d||d.type!==CHANNEL)return;
  if(TOP&&event.origin===FRAME&&frameElements().some(f=>f.contentWindow===event.source)){
   if(d.action==='ready'){sentAssets.delete(event.source);sendState(event.source);}if(d.action==='ack'){lastAck=Date.now();frameDocked.set(event.source,!!d.docked);connection();dockButton();}if(d.action==='capture'){frameCapture.set(event.source,!!d.active);dockButton();}if(d.action==='open')openPanel();
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='state'){
-  config=sanitize(d.config);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
+  config=sanitize(d.config);showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
  }});
 function validateAssets(list){if(!Array.isArray(list))return [];let size=0;return list.slice(0,20).filter(a=>{if(!a||!/^asset-[a-z0-9-]{1,80}$/.test(a.id)||!(a.blob instanceof Blob)||!['image','font'].includes(a.kind))return false;size+=a.blob.size;return size<=30*1024*1024&&a.blob.size<=12*1024*1024;}).map(a=>({id:a.id,kind:a.kind,name:String(a.name).slice(0,100),blob:a.blob}));}
 function connection(){if(!shadow)return;const frames=frameElements();shadow.getElementById('connection').textContent=frames.length?(Date.now()-lastAck<20000?'채팅 화면 연결됨':'채팅 연결 대기 · 안 바뀌면 Safari의 기타 웹사이트 권한을 허용하세요.'):'제타 채팅방을 열면 실제 화면에 반영돼요.';}
@@ -11028,7 +11109,7 @@ shadow.innerHTML=`<style>
 :host{font:13px/1.5 Arial,sans-serif;color:#35383d;color-scheme:light}*{box-sizing:border-box;font-family:Arial,"Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif!important}button,input,select{font:inherit}button{cursor:pointer;color:#51555b;background:#f3f4f5;border:0;border-radius:8px;padding:7px 11px;min-height:32px;font-size:12px}button:hover{background:#e9ebed}button:focus,button:focus-visible,input:focus,input:focus-visible,select:focus,select:focus-visible{outline:none!important;box-shadow:none!important}button:disabled{cursor:default;opacity:.5}#launcher{display:none!important}#panel{position:fixed;right:14px;bottom:14px;width:370px;height:540px;max-height:60dvh;max-width:calc(100vw - 24px);background:#fff;border:1px solid #e6e7e9;border-radius:16px;box-shadow:0 8px 32px #00000016;display:flex;flex-direction:column;overflow:hidden}#panel[hidden],#launcher[hidden]{display:none!important}.head{display:flex;align-items:center;justify-content:space-between;padding:9px 14px 4px;gap:8px;flex-shrink:0}.head small{display:block;color:#858990;font-size:9px;letter-spacing:.3px}#close{display:grid;place-items:center;width:30px;height:30px;min-height:30px;padding:0;font-size:20px;font-weight:400;background:transparent;color:#868b92;border-radius:50%}#close:hover{background:#f3f4f5}#tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin:0 12px 6px;padding:3px;gap:2px;flex-shrink:0;border-radius:9px;background:#f2f3f4}#tabs button{padding:5px 0;min-height:30px;min-width:0;font-size:11px;border-radius:6px;background:transparent;color:#858990}#tabs button[aria-selected="true"]{background:#fff;color:#30343a;font-weight:600;box-shadow:0 1px 3px #0000000c}#content{overflow-y:auto;padding:0 14px 10px;overscroll-behavior:contain;flex:1;min-height:0;scrollbar-width:thin}.section-intro{margin:0;padding:6px 0 8px;color:#9a9ea4;font-size:10px}.field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;margin:0;padding:9px 0;min-height:48px;border-bottom:1px solid #f1f2f3}.field label{font-size:12px;font-weight:400;line-height:1.5;color:#555a61}.stepper{display:flex;align-items:center;gap:0;padding:2px;border-radius:8px;background:#f3f4f5}.stepper button{width:25px;height:26px;min-height:26px;padding:0;font-size:15px;background:transparent;color:#747a83;border-radius:6px;touch-action:manipulation}.stepper button:hover{background:#e5e7ea}.stepper input[type=number]{width:38px;height:26px;min-height:26px;padding:2px;text-align:center;border:0;border-radius:5px;background:transparent;color:#343940;font-size:13px;font-variant-numeric:tabular-nums;appearance:textfield;-moz-appearance:textfield}.stepper input:focus{background:#fff}.stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}.field input[type=color]{width:42px;height:28px;padding:3px;background:#f3f4f5;border:0;border-radius:7px;cursor:pointer}.field input[type=color]::-webkit-color-swatch-wrapper{padding:1px}.field input[type=color]::-webkit-color-swatch{border:1px solid #00000012;border-radius:4px}.field select{width:136px;max-width:100%;font-size:12px;padding:7px 8px;border:0;border-radius:7px;background:#f3f4f5;color:#555a61}.field input[type=checkbox],#enabled{appearance:none;-webkit-appearance:none;position:relative;width:32px;height:20px;flex-shrink:0;margin:0;border:0;border-radius:999px;background:#dfe2e5;cursor:pointer}.field input[type=checkbox]::before,#enabled::before{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0002}.field input[type=checkbox]:checked,#enabled:checked{background:#626973}.field input[type=checkbox]:checked::before,#enabled:checked::before{transform:translateX(12px)}#content h3{font-size:12px;font-weight:600;color:#4c5158;margin:18px 0 8px}input[type=file]{display:block;width:100%;font-size:11px;border:0;border-radius:8px;padding:8px;background:#f5f6f7;margin:8px 0}input[type=file]::file-selector-button{border:0;border-radius:5px;padding:5px 8px;background:#e8eaed;color:#555;margin-right:8px}input[type=text]{width:100%;padding:9px 10px;border:1px solid #eceef0;border-radius:8px;background:#fafafa;margin:0 0 8px;font-size:16px}input[type=text]:focus,input[type=text]:focus-visible{outline:none;box-shadow:none}input[type=text]::placeholder{font-size:12px;color:#969ba2;opacity:1}.note{font-size:11px;color:#91969d;line-height:1.6}.row{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 0}.row button{font-size:11px}.asset{display:flex;align-items:center;gap:6px;padding:9px 0;border-bottom:1px solid #f0f1f2;overflow-wrap:anywhere;font-size:12px}.asset button{font-size:11px;min-height:30px;padding:4px 8px;flex-shrink:0}.preset-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.enable-row{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid #f0f1f2;font-size:12px}footer{padding:6px 14px;background:#fafafa;border-top:1px solid #f0f1f2;font-size:9px;color:#969ba2;flex-shrink:0}#status:empty,#connection:empty{display:none}#connection{margin-top:2px}
 .asset-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:16px 0 8px}#content .asset-toolbar h3{margin:0;font-size:12px;font-weight:600}.upload-control input[hidden]{display:none!important}.upload-control button{font-size:12px;min-height:32px;padding:5px 10px;border:0;background:#f0f1f3;border-radius:8px}.asset-file{display:flex;align-items:center;gap:8px;padding:8px;margin:6px 0;border:1px solid #eceef0;border-radius:10px;background:#fff;min-width:0}.asset-file[data-selected="true"]{background:#f6f7f8;border-color:#cdd0d4}.asset-thumb{width:34px;height:34px;flex:0 0 34px;object-fit:cover;border-radius:6px;background:#edeef0}.font-thumb{display:grid;place-items:center;color:#72767c}.asset-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#5d6269}.asset-file button{flex:0 0 auto;margin:0;padding:4px 6px;min-height:30px;font-size:11px;border:0;background:transparent;color:#70757c}.asset-file button:hover{background:#e9ebee}.asset-file[data-selected="true"] button:first-of-type{color:#30353b;font-weight:600}.plain-background{width:100%;text-align:left;font-size:12px;min-height:34px;padding:7px 10px;border:1px solid #eceef0;border-radius:8px;color:#686d74;background:#fff}.plain-background[aria-pressed="true"]{background:#f0f1f3;border-color:#cdd0d4;color:#30353b}.reset-row{justify-content:flex-end;margin:12px 0 0}.reset-row button{padding:4px 0;min-height:30px;border:0;background:transparent;font-size:11px;color:#8a8e95}
 @media(max-width:520px){#panel{left:8px;right:8px;width:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));height:52dvh;max-height:calc(100dvh - 24px)}.head{padding:7px 12px 4px}#tabs{margin-left:10px;margin-right:10px}#content{padding:0 12px 10px}}
- .ooc-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0 10px}.ooc-bar strong{font-size:12px;color:#4c5158}.ooc-head-actions{display:flex;gap:5px;align-items:center}.ooc-head-actions input[hidden]{display:none!important}.ooc-head-actions button{min-height:29px;font-size:11px;padding:5px 8px}.ooc-card{border-bottom:1px solid #f0f1f2;padding:7px 0}.ooc-open{display:flex;width:100%;align-items:center;gap:8px;text-align:left;background:transparent;padding:8px 5px;min-width:0}.ooc-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}.ooc-date{font-size:10px;color:#969ba2;flex-shrink:0}.ooc-actions{display:flex;justify-content:flex-end;gap:5px;margin:7px 0}.ooc-actions button,.ooc-msg button{min-height:26px;padding:4px 8px;font-size:11px}.ooc-thread{padding:10px 8px;background:#f5f6f7;border-radius:10px;display:flex;flex-direction:column;gap:10px}.ooc-msg{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}.ooc-msg.mine{align-items:flex-end}.ooc-msg small{font-size:10px;color:#858990}.ooc-bubble{max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 11px;border-radius:12px 12px 12px 4px;background:#fff;color:#242424;font-size:12px;line-height:1.6;user-select:text;-webkit-user-select:text}.ooc-msg.mine .ooc-bubble{border-radius:12px 12px 4px 12px;background:#fee500}.ooc-editor label{display:block;font-size:11px;color:#686d74;margin:9px 0 4px}.ooc-editor textarea{display:block;width:100%;min-height:86px;resize:vertical;border:1px solid #eceef0;border-radius:8px;padding:9px 10px;background:#fafafa;color:#35383d;font:16px/1.5 Arial,sans-serif}.ooc-editor textarea::placeholder{font-size:12px;color:#969ba2;opacity:1}.ooc-editor textarea::-webkit-input-placeholder{font-size:12px;color:#969ba2;opacity:1}.ooc-editor textarea:focus{outline:none;border-color:#cdd0d4}.ooc-editor .ooc-save{background:#626973;color:white}.ooc-export-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0 0 5px}.ooc-export-bar select{min-width:0;max-width:55%;padding:6px 8px;border:0;border-radius:7px;background:#f3f4f5;color:#555a61;font-size:11px}.ooc-export-bar button{min-height:29px;font-size:11px}.ooc-actions{flex-wrap:wrap}
+ .ooc-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0 10px}.ooc-bar strong{font-size:12px;color:#4c5158}.room-avatar-box{padding:8px 0 11px;border-bottom:1px solid #f0f1f2}.room-avatar-box>strong{font-size:12px;font-weight:600;color:#555a61}.room-avatar-row{display:flex;align-items:center;gap:6px;margin-top:8px;min-width:0}.room-avatar-preview{width:36px;height:36px;flex:0 0 36px;overflow:hidden;background:#f0f1f2;color:#92969c;display:grid;place-items:center;font-size:10px}.room-avatar-preview img{width:100%;height:100%;object-fit:cover}.room-avatar-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.room-avatar-name{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.room-avatar-info small{color:#969ba2;font-size:10px}.room-avatar-row input[hidden]{display:none!important}.room-avatar-row button{flex-shrink:0;min-height:28px;padding:5px 7px;font-size:11px}.ooc-head-actions{display:flex;gap:5px;align-items:center}.ooc-head-actions input[hidden]{display:none!important}.ooc-head-actions button{min-height:29px;font-size:11px;padding:5px 8px}.ooc-card{border-bottom:1px solid #f0f1f2;padding:7px 0}.ooc-open{display:flex;width:100%;align-items:center;gap:8px;text-align:left;background:transparent;padding:8px 5px;min-width:0}.ooc-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600}.ooc-date{font-size:10px;color:#969ba2;flex-shrink:0}.ooc-actions{display:flex;justify-content:flex-end;gap:5px;margin:7px 0}.ooc-actions button,.ooc-msg button{min-height:26px;padding:4px 8px;font-size:11px}.ooc-thread{padding:10px 8px;background:#f5f6f7;border-radius:10px;display:flex;flex-direction:column;gap:10px}.ooc-msg{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}.ooc-msg.mine{align-items:flex-end}.ooc-msg small{font-size:10px;color:#858990}.ooc-bubble{max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 11px;border-radius:12px 12px 12px 4px;background:#fff;color:#242424;font-size:12px;line-height:1.6;user-select:text;-webkit-user-select:text}.ooc-msg.mine .ooc-bubble{border-radius:12px 12px 4px 12px;background:#fee500}.ooc-editor label{display:block;font-size:11px;color:#686d74;margin:9px 0 4px}.ooc-editor textarea{display:block;width:100%;min-height:86px;resize:vertical;border:1px solid #eceef0;border-radius:8px;padding:9px 10px;background:#fafafa;color:#35383d;font:16px/1.5 Arial,sans-serif}.ooc-editor textarea::placeholder{font-size:12px;color:#969ba2;opacity:1}.ooc-editor textarea::-webkit-input-placeholder{font-size:12px;color:#969ba2;opacity:1}.ooc-editor textarea:focus{outline:none;border-color:#cdd0d4}.ooc-editor .ooc-save{background:#626973;color:white}.ooc-export-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0 0 5px}.ooc-export-bar select{min-width:0;max-width:55%;padding:6px 8px;border:0;border-radius:7px;background:#f3f4f5;color:#555a61;font-size:11px}.ooc-export-bar button{min-height:29px;font-size:11px}.ooc-actions{flex-wrap:wrap}
 </style><button id="launcher" hidden type="button" aria-expanded="false" aria-label="테마 설정" title="테마 설정">⚙︎</button><section id="panel" role="dialog" aria-label="테마 편집기" hidden><div class="head"><div><small>제타 테마 스튜디오</small></div><button id="close" type="button" aria-label="설정 닫기" title="닫기">×</button></div><nav id="tabs" role="tablist" aria-label="설정 종류"></nav><div id="content" role="tabpanel"></div><footer><div id="status">카카오톡 기본 테마 · 변경한 항목만 덮어씁니다</div><div id="connection"></div></footer></section>`;
 document.documentElement.append(host);
 const panel=shadow.getElementById('panel'),launcher=shadow.getElementById('launcher'),content=shadow.getElementById('content');
@@ -11207,14 +11288,16 @@ function oocArchive(){
  }).catch(()=>{if(live()){list.replaceChildren(node('p','OOC를 불러오지 못했어요. 브라우저의 저장소 권한을 확인해 주세요.',{class:'note'}));}});
 }
 function render(){for(const b of shadow.querySelectorAll('[data-tab]'))b.setAttribute('aria-selected',String(b.dataset.tab===activeTab));content.replaceChildren();if(activeTab==='ooc'){oocArchive();return;}content.append(node('p','변경한 설정은 바로 적용돼요.',{class:'section-intro'}));if(activeTab==='settings'){settings();return;}
+ if(activeTab==='profile')renderRoomAvatar();
  for(const key of GROUPS[activeTab][1])content.append(field(key));
  if(activeTab==='text'){content.append(node('h3','폰트 파일 추가'),node('p','TTF · OTF · WOFF · WOFF2 / 파일당 12MB. 업로드 후 대사·지문·이름에 따로 지정하세요. 없는 글자는 기본 폰트로 표시돼요.',{class:'note'}),upload('font'));assetList('font');}
  if(activeTab==='background'){const bar=node('div',null,{class:'asset-toolbar'});bar.append(node('h3','배경 이미지'),upload('image'));content.append(bar);const plain=button('배경색만 사용',()=>{config.image='none';changed();render();});plain.className='plain-background';plain.setAttribute('aria-pressed',String(config.image==='none'));content.append(plain);assetList('image');if(!assets.some(a=>a.kind==='image'))content.append(node('p','이미지를 추가하면 여기에 표시돼요.',{class:'note'}));}
  const resetRow=node('div',null,{class:'row reset-row'});content.append(resetRow);resetRow.append(button('기본값으로 되돌리기',()=>{for(const key of GROUPS[activeTab][1])config[key]=DEFAULT[key];config._custom=config._custom.filter(k=>!GROUPS[activeTab][1].includes(k));if(activeTab==='background')config.image='none';changed();render();}));}
-function watchFrames(){for(const f of frameElements()){if(seen.has(f))continue;seen.add(f);f.addEventListener('load',()=>{sentAssets.delete(f.contentWindow);sendState(f.contentWindow);});sendState(f.contentWindow);}}
+function watchFrames(){refreshRoomAvatar();for(const f of frameElements()){if(seen.has(f))continue;seen.add(f);f.addEventListener('load',()=>{sentAssets.delete(f.contentWindow);sendState(f.contentWindow);});sendState(f.contentWindow);}}
 let structureQueued=false;
 new MutationObserver(records=>{if(!records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1)))return;if(structureQueued)return;structureQueued=true;requestAnimationFrame(()=>{structureQueued=false;watchFrames();dockButton();if(!host.isConnected)document.documentElement.append(host);if(!document.getElementById(STYLE))paint();});}).observe(document.documentElement,{childList:true,subtree:true});
 window.addEventListener('pageshow',()=>{watchFrames();paint();frameElements().forEach(f=>sendState(f.contentWindow));});
 window.addEventListener('pagehide',()=>{if(saveTimer){clearTimeout(saveTimer);persist().catch(()=>{});}});
-render();await installAssets();watchFrames();dockButton();connection();
+refreshRoomAvatar();render();await installAssets();watchFrames();dockButton();connection();
+window.addEventListener('popstate',refreshRoomAvatar);setInterval(refreshRoomAvatar,500);
 })();
