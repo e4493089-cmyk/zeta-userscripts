@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta KakaoTalk Theme
 // @namespace    zeta-kakaotalk-theme
-// @version      3.50.110
+// @version      3.50.111
 // @description  Zeta 카카오톡 테마 (일기, 엔딩, 선택지, 신고, 수정 UI, 대화 프로필 및 인스타그램풍 제타그램)
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -10563,7 +10563,6 @@
         clearProfileEditMarkers();
         clearSavedRoomMarkers();
         markBookmarkPage();
-        markSavedTitlePopup();
         return;
       }
 
@@ -10573,7 +10572,6 @@
         clearProfileEditMarkers();
         clearBookmarkMarkers();
         clearSavedRoomMarkers();
-        markSavedTitlePopup();
         return;
       }
 
@@ -10583,7 +10581,6 @@
         clearProfileEditMarkers();
         clearBookmarkMarkers();
         markSavedRoomPage();
-        markSavedTitlePopup();
         return;
       }
 
