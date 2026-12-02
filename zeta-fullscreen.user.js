@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Fullscreen
 // @namespace    zeta-fullscreen
-// @version      0.1.27
+// @version      0.1.28
 // @description  스냅샷 버튼이 있으면 바로 위에, 없으면 실제 액션 버튼 자리와 같은 채팅 영역 왼쪽 아래에 전체화면 버튼을 표시합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -27,6 +27,7 @@
   let observedParent = null;
   let panelSeenInRoom = false;
   let editObserver = null;
+  let observedEditRoot = null;
 
   const fullscreenIcon = `
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" class="size-4" style="color:inherit">
@@ -84,7 +85,7 @@
     if (!panel) return false;
 
     const existing = document.getElementById(BUTTON_ID);
-    if (existing && panel.contains(existing)) return true;
+    if (existing && panel.contains(existing) && existing.dataset.zetaFullscreenMount === 'panel') return true;
     existing?.remove();
 
     const nativeButton = panel.querySelector('button');
@@ -137,7 +138,11 @@
   }
 
   function watchEditState() {
+    const editRoot = document.querySelector('main#contents') || document.body;
+    if (!editRoot) return;
+    if (editObserver && editRoot === observedEditRoot) { syncButtonVisibility(); return; }
     editObserver?.disconnect();
+    observedEditRoot = editRoot;
     const editSelector = '[data-sentry-component="EditModeInputPanelContent"]';
     editObserver = new MutationObserver(records => {
       if (records.some(record => record.type === 'attributes' ||
@@ -145,7 +150,6 @@
           node instanceof Element && (node.matches(editSelector) || node.querySelector(editSelector))
         ))) syncButtonVisibility();
     });
-    const editRoot = document.querySelector('main#contents') || document.body;
     editObserver.observe(editRoot, {
       childList: true,
       subtree: true,
@@ -193,6 +197,7 @@
 
     anchorObserver = new MutationObserver(() => {
       if (!isChatRoom()) return;
+      watchEditState();
       mountBestAvailable();
     });
 
@@ -205,6 +210,7 @@
     clearTimeout(retryTimer);
     if (!isChatRoom()) return;
 
+    watchEditState();
     const mounted = mountBestAvailable();
 
     // 아직 버튼 자리를 찾지 못한 진입 화면만 잠깐 재시도한다.
@@ -220,6 +226,7 @@
     anchorObserver = null;
     editObserver?.disconnect();
     editObserver = null;
+    observedEditRoot = null;
     observedParent = null;
     panelSeenInRoom = false;
     document.getElementById(BUTTON_ID)?.remove();
