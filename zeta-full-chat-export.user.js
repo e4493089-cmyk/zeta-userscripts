@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Full Chat Export
 // @namespace    zeta-personal-tools
-// @version      0.3.22
+// @version      0.3.23
 // @description  Zeta 대화 전체 또는 책갈피 사이 구간을 Markdown/TXT로 저장합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -80,7 +80,7 @@
         node.contentWindow === event.source && node.src.startsWith('https://frame.pingpong.ai/v1/index.html'));
       const port = event.ports[0];
       const data = event.data;
-      if (!frame || !port || typeof data.content !== 'string' ||
+      if (!frame || !port || !data.roomId || data.roomId !== currentRoomId() || typeof data.content !== 'string' ||
           typeof data.name !== 'string' || !/\.(txt|md)$/.test(data.name) ||
           !['text/plain;charset=utf-8', 'text/markdown;charset=utf-8'].includes(data.mime)) return;
       try {
@@ -251,6 +251,7 @@
     for(let page=0;page<10000;page++) {
       if(isCancelled()) throw new DOMException('Cancelled','AbortError');
       const data = await request('messages',cursor);
+      if(isCancelled()) throw new DOMException('Cancelled','AbortError');
       if (!Array.isArray(data.messages)) throw new Error('메시지 API 응답 형식이 바뀌었어요.');
       for(const message of data.messages) {
         const id = apiMessageId(message.id), num=apiMessageNumber(id);
@@ -290,6 +291,19 @@
 
   let running = false;
   let cancelled = false;
+  let exportScope = null;
+  function scopeValid(scope) {
+    return !!scope && currentRoomId() === scope.roomId &&
+      (!scope.log || (scope.log.isConnected && findChatLog() === scope.log));
+  }
+  function requireExportScope() {
+    if (cancelled || !scopeValid(exportScope)) throw new DOMException('Cancelled', 'AbortError');
+  }
+  function beginExportScope(log = null) {
+    const roomId = currentRoomId();
+    if (!roomId) throw new Error('대화방 정보를 찾지 못했어요. 다시 시도해 주세요.');
+    exportScope = {roomId, log, title:titleFromPage(), url:location.href};
+  }
 
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const clean = value => String(value || '')
@@ -516,7 +530,9 @@
   }
 
   function capture(messages, order, root = document, log = findChatLog()) {
-    const bodies = Array.from(root.querySelectorAll(MESSAGE_SELECTOR));
+    if (exportScope) requireExportScope();
+    // Only collect the live conversation log; never a cloned capture preview.
+    const bodies = Array.from((log || root).querySelectorAll(MESSAGE_SELECTOR));
 
     /* Zeta 채팅은 column-reverse라 DOM 순서가 최신→과거다. 저장 순서는 과거→최신으로 맞춘다. */
     if (log && getComputedStyle(log).flexDirection.includes('reverse')) {
@@ -574,6 +590,7 @@
     let stablePasses = 0;
 
     while (!cancelled && Date.now() - startedAt < maximumWait) {
+      requireExportScope();
       /* 레이아웃 변화로 끝에서 밀려나지 않도록 매번 최신 경계를 다시 고정한다. */
       log.scrollTo({
         top: reverse ? 0 : log.scrollHeight,
@@ -620,6 +637,7 @@
   }
 
   async function download(name, content, type = 'text/markdown;charset=utf-8') {
+    requireExportScope();
     if (!inChatFrame) {
       offerDownload(name, content, type);
       return;
@@ -636,7 +654,7 @@
         if (event.data?.ok) resolve();
         else reject(new Error(event.data?.error || '파일 저장 창을 열지 못했어요.'));
       };
-      window.parent.postMessage({ type: 'zfce-download-file', name, content, mime: type },
+      window.parent.postMessage({ type: 'zfce-download-file', roomId: exportScope.roomId, name, content, mime: type },
         'https://zeta-ai.io', [channel.port2]);
     });
   }
@@ -739,13 +757,16 @@
     if (running) return;
     running = true;
     cancelled = false;
-    document.getElementById(PANEL_ID).hidden = false;
+    const panel = document.getElementById(PANEL_ID);
+    if (panel) panel.hidden = false;
     try {
-      const items = await collectApiRange(range);
+      beginExportScope();
+      const items = await collectApiRange(range, readRoomApi, updatePanel, () => cancelled || !scopeValid(exportScope));
+      requireExportScope();
 
       const meta = {
-        title: titleFromPage(),
-        url: location.href,
+        title: exportScope.title,
+        url: exportScope.url,
         exportedAt: new Date().toLocaleString('ko-KR'),
         count: items.length
       };
@@ -764,7 +785,8 @@
         await wait(2400);
       }
     } finally {
-      document.getElementById(PANEL_ID).hidden = true;
+      if (panel) panel.hidden = true;
+      exportScope = null;
       running = false;
       cancelled = false;
     }
@@ -772,6 +794,7 @@
 
   async function exportAll(format = 'markdown', range = null) {
     if (running) return;
+    const requestedRoom = currentRoomId();
     let log = findChatLog();
     // 화면 전환 직후 잠시 사라진 메시지 목록이 다시 붙을 시간을 준다.
     if (!log && (inChatFrame || currentRoomId())) {
@@ -784,17 +807,19 @@
       alert('현재 화면의 대화 목록을 찾지 못했어요. 대화가 보이는 상태에서 다시 눌러 주세요.');
       return;
     }
-    if (running) return;
+    if (running || currentRoomId() !== requestedRoom) return;
 
     running = true;
     cancelled = false;
-    document.getElementById(PANEL_ID).hidden = false;
+    const panel = document.getElementById(PANEL_ID);
+    if (panel) panel.hidden = false;
     const messages = new Map();
     let order = [];
     let stableAtEdge = 0;
     let previousCount = 0;
 
     try {
+      beginExportScope(log);
       const reverse = getComputedStyle(log).flexDirection.includes('reverse');
 
       /* 실행 위치와 관계없이 최신 메시지를 먼저 기준점으로 잡는다. */
@@ -813,6 +838,7 @@
       previousCount = messages.size;
 
       while (!cancelled) {
+        requireExportScope();
         const beforeHeight = log.scrollHeight;
         const beforeTop = log.scrollTop;
         if (range) {
@@ -907,6 +933,7 @@
       updatePanel('처음부터 순서대로 확인 중…', `${messages.size}개 수집`);
 
       while (!range && !cancelled) {
+        requireExportScope();
         const beforeTop = log.scrollTop;
         const beforeCount = messages.size;
         const step = Math.max(320, log.clientHeight * 0.82);
@@ -992,8 +1019,8 @@
         fileScope = '책갈피구간';
       }
       const meta = {
-        title: titleFromPage(),
-        url: location.href,
+        title: exportScope.title,
+        url: exportScope.url,
         exportedAt: new Date().toLocaleString('ko-KR'),
         count: items.length
       };
@@ -1009,18 +1036,20 @@
       }
       updatePanel('파일 준비 완료', `${items.length}개 메시지를 ${format === 'text' ? 'TXT' : 'MD'} 파일의 저장 버튼을 눌러 주세요.`);
       await wait(1200);
-      document.getElementById(PANEL_ID).hidden = true;
+      if (panel) panel.hidden = true;
     } catch (error) {
       if (error?.name !== 'AbortError') {
         console.error('[Zeta Full Chat Export]', error);
         updatePanel('저장 실패', error?.message || String(error));
         await wait(2200);
       }
-      document.getElementById(PANEL_ID).hidden = true;
+      if (panel) panel.hidden = true;
     } finally {
+      const sameRoom = scopeValid(exportScope);
+      exportScope = null;
       running = false;
       cancelled = false;
-      document.querySelector('[data-testid="chat-scroll-to-bottom"]')?.click();
+      if (sameRoom) document.querySelector('[data-testid="chat-scroll-to-bottom"]')?.click();
     }
   }
 
@@ -1283,7 +1312,10 @@
   });
 
   function patchRouteSync() {
-    const sync = () => setTimeout(installUi, 0);
+    const sync = () => {
+      if (exportScope && !scopeValid(exportScope)) cancelled = true;
+      setTimeout(installUi, 0);
+    };
     for (const name of ['pushState', 'replaceState']) {
       const original = history[name];
       if (typeof original !== 'function' || original.__zfceWrapped) continue;
