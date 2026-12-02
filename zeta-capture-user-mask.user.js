@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.12
+// @version      0.2.13
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -119,13 +119,21 @@
     );
   }
 
-  function wrapMatchesInRoot(root) {
-    if (!root || !root.isConnected) return;
-
+  // Compile once per set of names, not once per preview subtree.
+  let cachedPatternNames = '', cachedPattern = null;
+  function maskPattern() {
     const names = sortedNames();
-    if (!names.length) return;
+    const key = JSON.stringify(names);
+    if (key !== cachedPatternNames) {
+      cachedPatternNames = key;
+      cachedPattern = names.length ? new RegExp(names.map(escapeRegExp).join('|'), 'g') : null;
+    }
+    if (cachedPattern) cachedPattern.lastIndex = 0;
+    return cachedPattern;
+  }
 
-    const pattern = new RegExp(names.map(escapeRegExp).join('|'), 'g');
+  function wrapMatchesInRoot(root, pattern) {
+    if (!root || !root.isConnected || !pattern) return;
     const walker = document.createTreeWalker(
       root,
       NodeFilter.SHOW_TEXT,
@@ -244,7 +252,8 @@
       const roots = fullScanPending || !wasActive ? getCaptureRoots() : [...dirtyRoots];
       dirtyRoots.clear();
       fullScanPending = false;
-      roots.filter(root => !roots.some(other => other !== root && other.contains(root))).forEach(wrapMatchesInRoot);
+      const pattern = maskPattern();
+      roots.filter(root => !roots.some(other => other !== root && other.contains(root))).forEach(root => wrapMatchesInRoot(root, pattern));
     } finally {
       applying = false;
       observer?.takeRecords();
@@ -273,7 +282,7 @@
 
     observer = new MutationObserver(records => {
       if (captureActive) {
-        const contentSelector = ':is([data-sentry-component="CapturePreview"], div.absolute.inset-0:has(> header button[aria-label="Save captured image"]), div.absolute.inset-0:has(> header button[aria-label="Share captured image"])), :is([data-sentry-component="ChatMessageCaptureSelector"], button[aria-label="Select message to capture"]), [role="log"][aria-label="Chat messages"]';
+        const contentSelector = ':is([data-sentry-component="CapturePreview"], div.absolute.inset-0:has(> header button[aria-label="Save captured image"]), div.absolute.inset-0:has(> header button[aria-label="Share captured image"])), :is([data-sentry-component="ChatMessageCaptureSelector"], button[aria-label="Select message to capture"]), [role="log"][aria-label="Chat messages"], [data-capture-page]';
         for (const record of records) {
           const target = record.target instanceof Element ? record.target : record.target.parentElement;
           if (!target || target.closest('.' + MASK_CLASS)) continue;
