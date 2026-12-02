@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.34
+// @version      1.1.35
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -9446,7 +9446,8 @@
     const existing = document.getElementById(STYLE_ID);
     if (existing) {
       if (existing.textContent !== effectiveCSS) existing.textContent = effectiveCSS;
-      existing.media = window.__ztsBaseEnabled === false ? 'not all' : 'all';
+      const media = window.__ztsBaseEnabled === false ? 'not all' : 'all';
+      if (existing.media !== media) existing.media = media;
       return;
     }
 
@@ -10866,8 +10867,10 @@ function sanitize(input={}){const out={...DEFAULT,_custom:[]};for(const key of O
   else if(spec&&typeof spec[1]==='object'&&Object.hasOwn(spec[1],v))out[key]=v;
   else if((key.endsWith('Font')||key==='image')&&/^(default|none|asset-[a-z0-9-]{1,80})$/.test(v))out[key]=v;
  }}out._custom=Array.isArray(input._custom)?[...new Set(input._custom.filter(k=>Object.hasOwn(SPECS,k)))]:Object.keys(SPECS).filter(k=>Object.hasOwn(input,k)&&input[k]!==DEFAULT[k]);return out;}
-let config={...DEFAULT},assets=[],presets=[],shadow,host,saveTimer,frameTimer,activeTab='profile',revision=0;
-let requestedImage='',assetSignature='',imageURL='',fontFaces=[],loadedFonts=new Set(),paintQueued=false;
+let config=sanitize(DEFAULT),assets=[],presets=[],shadow,host,saveTimer,frameTimer,activeTab='profile',revision=0;
+let requestedImage='',imageURL='',fontFaces=[],loadedFonts=new Set(),paintQueued=false;
+let activeBackground=null,activeFonts=[],fontLoadTask=Promise.resolve(),fontEpoch=0;
+let highlightPaintKey=null;
 let dbPromise;
 function db(){return dbPromise ||= new Promise((resolve,reject)=>{const r=indexedDB.open('zeta-theme-studio',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function readSaved(){const database=await db();return new Promise((resolve,reject)=>{const r=database.transaction('data').objectStore('data').get('state');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
@@ -10914,7 +10917,7 @@ async function writeRoomAvatar(key,value){
 }
 function syncRoomAvatar(record){
  roomAvatarRecord=validRoomAvatar(record)?record:null;showRoomAvatar(roomAvatarRecord);
- frameElements().forEach(f=>sendState(f.contentWindow));
+ frameElements().forEach(f=>sendRoomAvatar(f.contentWindow));
 }
 function refreshRoomAvatar(){
  if(!TOP)return;
@@ -11005,7 +11008,7 @@ function css(){
 }
 let paletteKey='',paletteSource='',paletteResult='';
 window.__ztsBasePalette=source=>{
- const key=JSON.stringify([config._custom,config.userBg,config.bgColor,config.surfaceColor,config.uiText]);
+ const key=JSON.stringify(['userBg','bgColor','surfaceColor','uiText'].map(k=>config._custom.includes(k)?config[k]:null));
  if(key===paletteKey&&source===paletteSource)return paletteResult;
  const replacements={};
  for(const [key,hex]of [['userBg','#FEE500'],['bgColor','#B2C7D9'],['surfaceColor','#FFFFFF'],['uiText','#191919']])if(config._custom.includes(key))replacements[hex]=config[key];
@@ -11015,10 +11018,13 @@ window.__ztsBasePalette=source=>{
  return paletteResult;
 };
 function paint(){
- document.documentElement.classList.toggle('zts-enabled',config.enabled);syncHighlights();
+ document.documentElement.classList.toggle('zts-enabled',config.enabled);
  window.__ztsBaseEnabled=config.enabled;window.__ztsBaseRefreshStyle?.();
- let el=document.getElementById(STYLE);if(!el){el=document.createElement('style');el.id=STYLE;document.documentElement.append(el);}el.textContent=css();
- if(host){updatePreview();dockButton();}
+ let el=document.getElementById(STYLE);if(!el){el=document.createElement('style');el.id=STYLE;document.documentElement.append(el);}const nextCSS=css();if(el.textContent!==nextCSS)el.textContent=nextCSS;
+ // Geometry and text metrics are legitimate inputs to the highlight renderer.
+ const key=JSON.stringify([config.enabled,config.highlightEnabled,fontEpoch,...['highlightColor','highlightAlpha','highlightSize','fontSize','nameSize','lineHeight','letterSpace','padding','border','bubbleWidth','avatarSize','avatarShow','avatarBorder','avatarGap','dialogFont','actionFont','narratorFont','nameFont','messageGap'].map(k=>[config._custom.includes(k),config[k]])]);
+ if(key!==highlightPaintKey){highlightPaintKey=key;syncHighlights();}
+ if(host)updatePreview();
 
 }
 function updatePreview(){if(!shadow)return;const p=shadow.getElementById('preview');if(!p)return;
@@ -11048,20 +11054,48 @@ function syncHighlights(){
  highlightObserver.observe(document.documentElement,{subtree:true,childList:true,characterData:true});
 }
 function schedulePaint(){if(paintQueued)return;paintQueued=true;requestAnimationFrame(()=>{paintQueued=false;paint();});}
-async function installAssets(){const signature=assets.map(a=>a.id).join('|')+'|'+config.image;if(signature===assetSignature){schedulePaint();return;}assetSignature=signature;const generation=++revision;
- if(imageURL)URL.revokeObjectURL(imageURL);imageURL='';for(const f of fontFaces)document.fonts.delete(f);fontFaces=[];loadedFonts.clear();
- const image=assets.find(a=>a.id===config.image&&a.kind==='image');if(image)imageURL=URL.createObjectURL(image.blob);schedulePaint();
- await Promise.all(assets.filter(a=>a.kind==='font').map(async a=>{try{const face=new FontFace('zts-'+a.id,await a.blob.arrayBuffer());await face.load();if(generation!==revision)return;document.fonts.add(face);fontFaces.push(face);loadedFonts.add(a.id);}catch{status('사용할 수 없는 폰트가 있어요. 다른 파일로 교체하세요.');}}));schedulePaint();}
+// Independent resource lifecycles: changing background never unloads a font, and vice versa.
+function sameAsset(a,b){return a===b||!!a&&!!b&&a.id===b.id&&a.blob===b.blob;}
+function sameAssetList(a,b){return a.length===b.length&&a.every((item,i)=>sameAsset(item,b[i]));}
+function syncBackground(){
+ const next=assets.find(a=>a.kind==='image'&&a.id===config.image)||null;
+ if(sameAsset(next,activeBackground))return false;
+ const previous=imageURL;imageURL=next?URL.createObjectURL(next.blob):'';activeBackground=next;
+ if(previous)URL.revokeObjectURL(previous);
+ return true;
+}
+function syncFonts(){
+ const next=assets.filter(a=>a.kind==='font');
+ if(sameAssetList(next,activeFonts))return fontLoadTask;
+ activeFonts=next;const generation=++revision;
+ for(const f of fontFaces)document.fonts.delete(f);fontFaces=[];loadedFonts.clear();fontEpoch++;
+ fontLoadTask=Promise.all(next.map(async a=>{
+  try{const face=new FontFace('zts-'+a.id,await a.blob.arrayBuffer());await face.load();if(generation!==revision)return;document.fonts.add(face);fontFaces.push(face);loadedFonts.add(a.id);}
+  catch{if(generation===revision)status('사용할 수 없는 폰트가 있어요. 다른 파일로 교체하세요.');}
+ })).then(()=>{if(generation===revision){fontEpoch++;schedulePaint();}});
+ return fontLoadTask;
+}
+function installAssets(){syncBackground();const pending=syncFonts();schedulePaint();return pending;}
 function frameElements(){return [...document.querySelectorAll('iframe')].filter(f=>{try{return new URL(f.src).origin===FRAME&&!f.hidden&&f.getAttribute('aria-hidden')!=='true'&&getComputedStyle(f).display!=='none'&&getComputedStyle(f).visibility!=='hidden'&&f.getClientRects().length>0;}catch{return false;}});}
-const sentAssets=new WeakMap();
-function sendState(target){try{const key=assets.map(a=>a.id).join('|');const payload={type:CHANNEL,action:'state',config,roomAvatar:currentRoomAvatarKey()===roomAvatarKey?roomAvatarRecord:null};if(sentAssets.get(target)!==key){payload.assets=assets;sentAssets.set(target,key);}target.postMessage(payload,FRAME);}catch{status('채팅 화면에 설정을 전달하지 못했어요. 새로고침해 주세요.');}}
+const sentAssets=new WeakMap(),sentRoomAvatars=new WeakMap();
+function sendState(target){
+ try{const payload={type:CHANNEL,action:'state',config};const previous=sentAssets.get(target);if(!previous||!sameAssetList(previous,assets))payload.assets=assets;target.postMessage(payload,FRAME);if(payload.assets)sentAssets.set(target,assets.slice());}
+ catch{status('채팅 화면에 설정을 전달하지 못했어요. 새로고침해 주세요.');}
+}
+function sendRoomAvatar(target,force=false){
+ try{const key=currentRoomAvatarKey(),record=key===roomAvatarKey?roomAvatarRecord:null,token=JSON.stringify([key,record?.token||'']);if(!force&&sentRoomAvatars.get(target)===token)return;target.postMessage({type:CHANNEL,action:'room-avatar',roomAvatar:record},FRAME);sentRoomAvatars.set(target,token);}
+ catch{status('채팅 화면에 프로필 사진을 전달하지 못했어요.');}
+}
+function sendInitialState(target){sentAssets.delete(target);sendState(target);sendRoomAvatar(target,true);}
 function changed(){config=sanitize(config);installAssets();save();clearTimeout(frameTimer);frameTimer=setTimeout(()=>frameElements().forEach(f=>sendState(f.contentWindow)),100);}
 const seen=new WeakSet(),frameDocked=new WeakMap();let lastAck=0;
 window.addEventListener('message',event=>{const d=event.data;if(!d||d.type!==CHANNEL)return;
  if(TOP&&event.origin===FRAME&&frameElements().some(f=>f.contentWindow===event.source)){
-  if(d.action==='ready'){sentAssets.delete(event.source);sendState(event.source);}if(d.action==='ack'){lastAck=Date.now();frameDocked.set(event.source,!!d.docked);connection();dockButton();}if(d.action==='capture'){frameCapture.set(event.source,!!d.active);dockButton();}if(d.action==='open')openPanel();
+  if(d.action==='ready'){sendInitialState(event.source);}if(d.action==='ack'){lastAck=Date.now();frameDocked.set(event.source,!!d.docked);connection();dockButton();}if(d.action==='capture'){frameCapture.set(event.source,!!d.active);dockButton();}if(d.action==='open')openPanel();
+ }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='room-avatar'){
+  showRoomAvatar(d.roomAvatar);
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='state'){
-  config=sanitize(d.config);showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
+  config=sanitize(d.config);if(Object.hasOwn(d,'roomAvatar'))showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
  }});
 function validateAssets(list){if(!Array.isArray(list))return [];let size=0;return list.slice(0,20).filter(a=>{if(!a||!/^asset-[a-z0-9-]{1,80}$/.test(a.id)||!(a.blob instanceof Blob)||!['image','font'].includes(a.kind))return false;size+=a.blob.size;return size<=30*1024*1024&&a.blob.size<=12*1024*1024;}).map(a=>({id:a.id,kind:a.kind,name:String(a.name).slice(0,100),blob:a.blob}));}
 function connection(){if(!shadow)return;const frames=frameElements();shadow.getElementById('connection').textContent=frames.length?(Date.now()-lastAck<20000?'채팅 화면 연결됨':'채팅 연결 대기 · 안 바뀌면 Safari의 기타 웹사이트 권한을 허용하세요.'):'제타 채팅방을 열면 실제 화면에 반영돼요.';}
@@ -11114,7 +11148,7 @@ shadow.innerHTML=`<style>
 document.documentElement.append(host);
 const panel=shadow.getElementById('panel'),launcher=shadow.getElementById('launcher'),content=shadow.getElementById('content');
 function close(){panel.hidden=true;launcher.setAttribute('aria-expanded','false');dock?.shadowRoot?.querySelector('button')?.focus();}
-launcher.onclick=()=>{if(!inChat())return;panel.hidden=!panel.hidden;launcher.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden){connection();frameElements().forEach(f=>sendState(f.contentWindow));render();updatePreview();shadow.getElementById('close').focus();setTimeout(connection,2500);}};
+launcher.onclick=()=>{if(!inChat())return;panel.hidden=!panel.hidden;launcher.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden){connection();frameElements().forEach(f=>{sendState(f.contentWindow);sendRoomAvatar(f.contentWindow);});render();updatePreview();shadow.getElementById('close').focus();setTimeout(connection,2500);}};
 shadow.getElementById('close').onclick=close;shadow.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
 for(const [key,[label]] of Object.entries(GROUPS)){const b=button(label,()=>{activeTab=key;render();});b.dataset.tab=key;b.setAttribute('role','tab');shadow.getElementById('tabs').append(b);}
 function field(key){const spec=SPECS[key],row=node('div',null,{class:'field'}),id='zts-'+key,label=node('label',spec[0]+(spec[4]?'('+spec[4]+')':''),{for:id});row.append(label);let input;
@@ -11143,15 +11177,15 @@ function upload(kind){const input=node('input',null,{type:'file',accept:kind==='
  }));const wrap=node('div',null,{class:'upload-control'});input.hidden=true;const pick=button(kind==='font'?'+ 폰트 추가':'+ 이미지 추가',()=>input.click());wrap.append(input,pick);return wrap;}
 function assetList(kind){for(const a of assets.filter(a=>a.kind===kind)){const row=node('div',null,{class:'asset asset-file'});if(kind==='image'){const thumb=node('img',null,{class:'asset-thumb',alt:''});const url=URL.createObjectURL(a.blob);thumb.onload=thumb.onerror=()=>URL.revokeObjectURL(url);thumb.src=url;row.append(thumb);}else row.append(node('span','Aa',{class:'asset-thumb font-thumb'}));row.append(node('span',a.name,{class:'asset-name',title:a.name}));row.dataset.selected=String(kind==='image'&&config.image===a.id);if(kind==='image')row.append(button(config.image===a.id?'사용 중':'사용',()=>{config.image=a.id;changed();render();}));row.append(button('삭제',()=>{if(!confirm('이 파일을 삭제할까요? 이 파일을 쓰는 프리셋에도 적용됩니다.'))return;assets=assets.filter(x=>x.id!==a.id);for(const c of [config,...presets.map(p=>p.config)])for(const key of ['image','dialogFont','actionFont','nameFont','narratorFont'])if(c[key]===a.id)c[key]=DEFAULT[key];changed();render();}));content.append(row);}}
 function download(name,data,type){const url=URL.createObjectURL(new Blob([data],{type})),a=node('a',null,{href:url,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
-async function backup(){const encoded=await Promise.all(assets.map(async a=>({...a,blob:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(a.blob);})})));download('zeta-theme-studio-backup.json',JSON.stringify({version:1,config,presets,assets:encoded}),'application/json');status('설정·이미지·폰트가 포함된 백업을 내려받았어요.');}
+async function backup(){const snapshot={config:sanitize(config),presets:presets.map(p=>({name:p.name,config:sanitize(p.config)})),assets:assets.slice()};const encoded=await Promise.all(snapshot.assets.map(async a=>({...a,blob:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(a.blob);})})));download('zeta-theme-studio-backup.json',JSON.stringify({version:1,config:snapshot.config,presets:snapshot.presets,assets:encoded}),'application/json');status('설정·이미지·폰트가 포함된 백업을 내려받았어요.');}
 function settings(){content.append(node('p','설정은 이 브라우저에 저장돼요. 사이트 데이터를 지우거나 다른 기기로 옮기기 전에는 파일까지 포함된 백업을 내려받으세요.',{class:'note'}));const enabled=node('label','테마 적용',{class:'enable-row'});const checkbox=node('input',null,{type:'checkbox',id:'enabled'});checkbox.checked=config.enabled;checkbox.onchange=()=>{config.enabled=checkbox.checked;changed();};enabled.append(checkbox);content.append(enabled);
- const name=node('input',null,{type:'text',placeholder:'프리셋 이름',maxlength:40,'aria-label':'프리셋 이름'});content.append(node('h3','내 프리셋'),name,button('현재 설정 저장',()=>{const n=name.value.trim();if(!n)return status('프리셋 이름을 적어 주세요.');const existing=presets.find(p=>p.name===n);if(existing){if(!confirm('같은 이름의 프리셋을 덮어쓸까요?'))return;existing.config={...config};}else{if(presets.length>=30)return status('프리셋은 30개까지 저장돼요.');presets.push({name:n,config:{...config}});}save();render();}));
+ const name=node('input',null,{type:'text',placeholder:'프리셋 이름',maxlength:40,'aria-label':'프리셋 이름'});content.append(node('h3','내 프리셋'),name,button('현재 설정 저장',()=>{const n=name.value.trim();if(!n)return status('프리셋 이름을 적어 주세요.');const existing=presets.find(p=>p.name===n);if(existing){if(!confirm('같은 이름의 프리셋을 덮어쓸까요?'))return;existing.config=sanitize(config);}else{if(presets.length>=30)return status('프리셋은 30개까지 저장돼요.');presets.push({name:n,config:sanitize(config)});}save();render();}));
  for(const p of presets){const row=node('div',null,{class:'asset'});row.append(node('span',p.name,{class:'preset-name',title:p.name}));row.append(button('적용',()=>{config=sanitize(p.config);changed();render();}),button('삭제',()=>{presets=presets.filter(x=>x!==p);save();render();}));content.append(row);}
  const row=node('div',null,{class:'row'});row.append(button('전체 백업 다운로드',run(backup)),button('설정 초기화',()=>{if(confirm('테마 설정을 기본값으로 되돌릴까요? 업로드 파일과 프리셋은 유지됩니다.')){config={...DEFAULT,_custom:[]};changed();render();}}));content.append(row);
  const restore=node('input',null,{type:'file',accept:'.json','aria-label':'백업 파일 복원'});restore.addEventListener('change',run(async()=>{const f=restore.files[0];if(!f)return;if(f.size>44*1024*1024)throw Error('백업 파일이 너무 커요.');const data=JSON.parse(await f.text());if(data.version!==1||!data.config||!Array.isArray(data.assets)||data.assets.length>20)throw Error('Theme Studio 백업 파일이 아니에요.');
  const restored=[];for(const a of data.assets){if(typeof a.blob!=='string'||!/^data:[a-z0-9.+/-]*;base64,[a-z0-9+/=]*$/i.test(a.blob))throw Error('잘못된 파일 데이터예요.');const [header,b64]=a.blob.split(',');const bytes=Uint8Array.from(atob(b64),x=>x.charCodeAt(0));restored.push({...a,blob:new Blob([bytes],{type:header.slice(5).split(';')[0]})});}
  const valid=validateAssets(restored);if(valid.length!==restored.length)throw Error('파일 크기 또는 형식을 확인해 주세요.');if(!confirm('현재 설정·업로드 파일·프리셋을 백업 내용으로 교체할까요?'))return;
- config=sanitize(data.config);assets=valid;presets=Array.isArray(data.presets)?data.presets.slice(0,30).map(p=>({name:String(p.name).slice(0,40),config:sanitize(p.config)})):[];assetSignature='';changed();render();status('백업을 불러왔어요.');}));content.append(node('h3','백업 복원'),restore);}
+ config=sanitize(data.config);assets=valid;presets=Array.isArray(data.presets)?data.presets.slice(0,30).map(p=>({name:String(p.name).slice(0,40),config:sanitize(p.config)})):[];changed();render();status('백업을 불러왔어요.');}));content.append(node('h3','백업 복원'),restore);}
 // OOC archive: separate IndexedDB records; never sent to the chat or iframe.
 const OOC_PREFIX='ooc:';
 let oocOpenId=null,oocEditing=null,oocQuery='',oocExportFormat='md';
@@ -11293,10 +11327,10 @@ function render(){for(const b of shadow.querySelectorAll('[data-tab]'))b.setAttr
  if(activeTab==='text'){content.append(node('h3','폰트 파일 추가'),node('p','TTF · OTF · WOFF · WOFF2 / 파일당 12MB. 업로드 후 대사·지문·이름에 따로 지정하세요. 없는 글자는 기본 폰트로 표시돼요.',{class:'note'}),upload('font'));assetList('font');}
  if(activeTab==='background'){const bar=node('div',null,{class:'asset-toolbar'});bar.append(node('h3','배경 이미지'),upload('image'));content.append(bar);const plain=button('배경색만 사용',()=>{config.image='none';changed();render();});plain.className='plain-background';plain.setAttribute('aria-pressed',String(config.image==='none'));content.append(plain);assetList('image');if(!assets.some(a=>a.kind==='image'))content.append(node('p','이미지를 추가하면 여기에 표시돼요.',{class:'note'}));}
  const resetRow=node('div',null,{class:'row reset-row'});content.append(resetRow);resetRow.append(button('기본값으로 되돌리기',()=>{for(const key of GROUPS[activeTab][1])config[key]=DEFAULT[key];config._custom=config._custom.filter(k=>!GROUPS[activeTab][1].includes(k));if(activeTab==='background')config.image='none';changed();render();}));}
-function watchFrames(){refreshRoomAvatar();for(const f of frameElements()){if(seen.has(f))continue;seen.add(f);f.addEventListener('load',()=>{sentAssets.delete(f.contentWindow);sendState(f.contentWindow);});sendState(f.contentWindow);}}
+function watchFrames(){refreshRoomAvatar();for(const f of frameElements()){if(seen.has(f))continue;seen.add(f);f.addEventListener('load',()=>sendInitialState(f.contentWindow));sendInitialState(f.contentWindow);}}
 let structureQueued=false;
 new MutationObserver(records=>{if(!records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1)))return;if(structureQueued)return;structureQueued=true;requestAnimationFrame(()=>{structureQueued=false;watchFrames();dockButton();if(!host.isConnected)document.documentElement.append(host);if(!document.getElementById(STYLE))paint();});}).observe(document.documentElement,{childList:true,subtree:true});
-window.addEventListener('pageshow',()=>{watchFrames();paint();frameElements().forEach(f=>sendState(f.contentWindow));});
+window.addEventListener('pageshow',()=>{watchFrames();paint();frameElements().forEach(f=>sendInitialState(f.contentWindow));});
 window.addEventListener('pagehide',()=>{if(saveTimer){clearTimeout(saveTimer);persist().catch(()=>{});}});
 refreshRoomAvatar();render();await installAssets();watchFrames();dockButton();connection();
 window.addEventListener('popstate',refreshRoomAvatar);setInterval(refreshRoomAvatar,500);
