@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.35
+// @version      1.1.36
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -10858,7 +10858,7 @@ const SPECS={highlightSize:['형광펜 두께',5,100,5,'%'],highlightEnabled:['�
  fontSize:['글씨 크기',10,32,1,'px'],nameSize:['이름 크기',9,24,1,'px'],lineHeight:['줄 간격',1,2.5,0.05,'배'],letterSpace:['자간',-1,4,0.1,'px'],dialogFont:['대사 폰트'],actionFont:['지문 폰트'],nameFont:['이름 폰트'],
  bgColor:['배경색'],imageFit:['이미지 크기',{cover:'화면 채우기',contain:'전체 보이기',auto:'원본 크기'}],imageX:['이미지 가로 위치',0,100,1,'%'],imageY:['이미지 세로 위치',0,100,1,'%'],imageBlur:['이미지 흐림',0,20,1,'px'],imageDark:['이미지 어둡기',0,80,1,'%'],
  messageGap:['메시지 사이 간격',0,40,1,'px'],bubbleWidth:['말풍선 최대 너비',40,100,1,'%'],avatarGap:['프로필과 말풍선 간격',0,24,1,'px'],buttonSide:['설정 버튼 위치',{right:'오른쪽',left:'왼쪽'}],buttonBottom:['설정 버튼 높이',20,400,1,'px']};
-function sanitize(input={}){const out={...DEFAULT,_custom:[]};for(const key of Object.keys(DEFAULT)){
+function sanitize(input={}){if(!input||typeof input!=='object'||Array.isArray(input))input={};const out={...DEFAULT,_custom:[]};for(const key of Object.keys(DEFAULT)){
  const v=input[key],d=DEFAULT[key],spec=SPECS[key];
  if(typeof d==='boolean'&&typeof v==='boolean')out[key]=v;
  else if(typeof d==='number'&&Number.isFinite(v))out[key]=Math.min(spec[2],Math.max(spec[1],v));
@@ -10874,10 +10874,25 @@ let highlightPaintKey=null;
 let dbPromise;
 function db(){return dbPromise ||= new Promise((resolve,reject)=>{const r=indexedDB.open('zeta-theme-studio',1);r.onupgradeneeded=()=>r.result.createObjectStore('data');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function readSaved(){const database=await db();return new Promise((resolve,reject)=>{const r=database.transaction('data').objectStore('data').get('state');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-async function persist(){const database=await db(),snapshot={config,assets,presets};return new Promise((resolve,reject)=>{const tx=database.transaction('data','readwrite');tx.objectStore('data').put(snapshot,'state');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}
+// Theme persistence owns only 'state'; room avatars and OOC records have independent keys.
+function snapshotThemeState(){return {config:sanitize(config),assets:assets.slice(),presets:presets.map(p=>({name:p.name,config:sanitize(p.config)}))};}
+function sanitizePresets(list,strict=false){
+ if(list==null)return [];
+ if(!Array.isArray(list)){if(strict)throw Error('잘못된 프리셋 목록이에요.');return [];}
+ const valid=list.slice(0,30).filter(p=>p&&typeof p.name==='string'&&p.config&&typeof p.config==='object'&&!Array.isArray(p.config));
+ if(strict&&(valid.length!==list.length||list.length>30))throw Error('잘못된 프리셋 목록이에요.');
+ return valid.map(p=>({name:p.name.slice(0,40),config:sanitize(p.config)}));
+}
+async function persist(snapshot){const database=await db();return new Promise((resolve,reject)=>{const tx=database.transaction('data','readwrite');tx.objectStore('data').put(snapshot,'state');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('저장 중단'));});}
 function status(text){if(shadow)shadow.getElementById('status').textContent=text;}
 let saveQueue=Promise.resolve();
-function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>{saveQueue=saveQueue.catch(()=>{}).then(persist).then(()=>status('저장됨 · 이 브라우저에서 유지돼요')).catch(()=>status('저장하지 못했어요. 백업을 내려받고 저장 공간·사이트 권한을 확인하세요.'));},350);}
+function enqueueThemeSave(){
+ clearTimeout(saveTimer);saveTimer=null;
+ const snapshot=snapshotThemeState();
+ saveQueue=saveQueue.catch(()=>{}).then(()=>persist(snapshot)).then(()=>{if(activeTab!=='ooc')status('저장됨 · 이 브라우저에서 유지돼요');}).catch(()=>status('저장하지 못했어요. 백업을 내려받고 저장 공간·사이트 권한을 확인하세요.'));
+ return saveQueue;
+}
+function save(){clearTimeout(saveTimer);saveTimer=setTimeout(enqueueThemeSave,350);}
 const chat=':is([role="log"][aria-label="Chat messages"],[data-sentry-component="BodyView"],[data-capture-page])';
 const U=':is([data-sentry-component="RightTextContent"] [data-sentry-component="ChatBubbleContainer"],.message-context-menu-trigger.bg-bubble-user,.self-end[class*="rounded-l-xl"])';
 const C=':is([data-sentry-component="LeftTextContent"] [data-sentry-component="ChatBubbleContainer"],.message-context-menu-trigger.self-start.bg-gray-sub1,.self-start.bg-white)';
@@ -11133,7 +11148,7 @@ function dockButton(){
  return !!model;
 }
 if(isFrame){function ready(){dockButton();for(const origin of HOSTS)parent.postMessage({type:CHANNEL,action:'ready'},origin);}ready();window.addEventListener('pageshow',ready);let count=0;const timer=setInterval(()=>{ready();if(++count===8)clearInterval(timer);},1500);let queued=false,lastChat=document.querySelector(chat);new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;const currentChat=document.querySelector(chat);if(currentChat!==lastChat){lastChat=currentChat;if(currentChat)ready();}if(!document.getElementById(STYLE)||!document.documentElement.classList.contains('zts-enabled')&&config.enabled)schedulePaint();const before=!!dock?.isConnected;const now=dockButton();if(before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'ack',docked:now},o);});}).observe(document.documentElement,{childList:true,subtree:true});return;}
-try{const saved=await readSaved();if(saved){config=sanitize(saved.config);assets=validateAssets(saved.assets);presets=Array.isArray(saved.presets)?saved.presets.slice(0,30).map(p=>({name:String(p.name).slice(0,40),config:sanitize(p.config)})):[];}}catch{ /* Editor remains usable; saving reports the failure. */ }
+try{const saved=await readSaved();if(saved){config=sanitize(saved.config);assets=validateAssets(saved.assets);presets=sanitizePresets(saved.presets);}}catch{ /* Editor remains usable; saving reports the failure. */ }
 function node(tag,text,attributes={}){const el=document.createElement(tag);if(text!==null)el.textContent=text;for(const [k,v]of Object.entries(attributes))el.setAttribute(k,v);return el;}
 function button(text,fn){const b=node('button',text,{type:'button'});b.addEventListener('click',fn);return b;}
 function run(fn){return async()=>{try{await fn();}catch(e){status(e.message||'작업하지 못했어요. 다시 시도하세요.');}};}
@@ -11177,15 +11192,16 @@ function upload(kind){const input=node('input',null,{type:'file',accept:kind==='
  }));const wrap=node('div',null,{class:'upload-control'});input.hidden=true;const pick=button(kind==='font'?'+ 폰트 추가':'+ 이미지 추가',()=>input.click());wrap.append(input,pick);return wrap;}
 function assetList(kind){for(const a of assets.filter(a=>a.kind===kind)){const row=node('div',null,{class:'asset asset-file'});if(kind==='image'){const thumb=node('img',null,{class:'asset-thumb',alt:''});const url=URL.createObjectURL(a.blob);thumb.onload=thumb.onerror=()=>URL.revokeObjectURL(url);thumb.src=url;row.append(thumb);}else row.append(node('span','Aa',{class:'asset-thumb font-thumb'}));row.append(node('span',a.name,{class:'asset-name',title:a.name}));row.dataset.selected=String(kind==='image'&&config.image===a.id);if(kind==='image')row.append(button(config.image===a.id?'사용 중':'사용',()=>{config.image=a.id;changed();render();}));row.append(button('삭제',()=>{if(!confirm('이 파일을 삭제할까요? 이 파일을 쓰는 프리셋에도 적용됩니다.'))return;assets=assets.filter(x=>x.id!==a.id);for(const c of [config,...presets.map(p=>p.config)])for(const key of ['image','dialogFont','actionFont','nameFont','narratorFont'])if(c[key]===a.id)c[key]=DEFAULT[key];changed();render();}));content.append(row);}}
 function download(name,data,type){const url=URL.createObjectURL(new Blob([data],{type})),a=node('a',null,{href:url,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
-async function backup(){const snapshot={config:sanitize(config),presets:presets.map(p=>({name:p.name,config:sanitize(p.config)})),assets:assets.slice()};const encoded=await Promise.all(snapshot.assets.map(async a=>({...a,blob:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(a.blob);})})));download('zeta-theme-studio-backup.json',JSON.stringify({version:1,config:snapshot.config,presets:snapshot.presets,assets:encoded}),'application/json');status('설정·이미지·폰트가 포함된 백업을 내려받았어요.');}
+async function backup(){const snapshot=snapshotThemeState();const encoded=await Promise.all(snapshot.assets.map(async a=>({...a,blob:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(a.blob);})})));download('zeta-theme-studio-backup.json',JSON.stringify({version:1,config:snapshot.config,presets:snapshot.presets,assets:encoded}),'application/json');status('설정·이미지·폰트가 포함된 백업을 내려받았어요.');}
 function settings(){content.append(node('p','설정은 이 브라우저에 저장돼요. 사이트 데이터를 지우거나 다른 기기로 옮기기 전에는 파일까지 포함된 백업을 내려받으세요.',{class:'note'}));const enabled=node('label','테마 적용',{class:'enable-row'});const checkbox=node('input',null,{type:'checkbox',id:'enabled'});checkbox.checked=config.enabled;checkbox.onchange=()=>{config.enabled=checkbox.checked;changed();};enabled.append(checkbox);content.append(enabled);
  const name=node('input',null,{type:'text',placeholder:'프리셋 이름',maxlength:40,'aria-label':'프리셋 이름'});content.append(node('h3','내 프리셋'),name,button('현재 설정 저장',()=>{const n=name.value.trim();if(!n)return status('프리셋 이름을 적어 주세요.');const existing=presets.find(p=>p.name===n);if(existing){if(!confirm('같은 이름의 프리셋을 덮어쓸까요?'))return;existing.config=sanitize(config);}else{if(presets.length>=30)return status('프리셋은 30개까지 저장돼요.');presets.push({name:n,config:sanitize(config)});}save();render();}));
  for(const p of presets){const row=node('div',null,{class:'asset'});row.append(node('span',p.name,{class:'preset-name',title:p.name}));row.append(button('적용',()=>{config=sanitize(p.config);changed();render();}),button('삭제',()=>{presets=presets.filter(x=>x!==p);save();render();}));content.append(row);}
  const row=node('div',null,{class:'row'});row.append(button('전체 백업 다운로드',run(backup)),button('설정 초기화',()=>{if(confirm('테마 설정을 기본값으로 되돌릴까요? 업로드 파일과 프리셋은 유지됩니다.')){config={...DEFAULT,_custom:[]};changed();render();}}));content.append(row);
- const restore=node('input',null,{type:'file',accept:'.json','aria-label':'백업 파일 복원'});restore.addEventListener('change',run(async()=>{const f=restore.files[0];if(!f)return;if(f.size>44*1024*1024)throw Error('백업 파일이 너무 커요.');const data=JSON.parse(await f.text());if(data.version!==1||!data.config||!Array.isArray(data.assets)||data.assets.length>20)throw Error('Theme Studio 백업 파일이 아니에요.');
- const restored=[];for(const a of data.assets){if(typeof a.blob!=='string'||!/^data:[a-z0-9.+/-]*;base64,[a-z0-9+/=]*$/i.test(a.blob))throw Error('잘못된 파일 데이터예요.');const [header,b64]=a.blob.split(',');const bytes=Uint8Array.from(atob(b64),x=>x.charCodeAt(0));restored.push({...a,blob:new Blob([bytes],{type:header.slice(5).split(';')[0]})});}
- const valid=validateAssets(restored);if(valid.length!==restored.length)throw Error('파일 크기 또는 형식을 확인해 주세요.');if(!confirm('현재 설정·업로드 파일·프리셋을 백업 내용으로 교체할까요?'))return;
- config=sanitize(data.config);assets=valid;presets=Array.isArray(data.presets)?data.presets.slice(0,30).map(p=>({name:String(p.name).slice(0,40),config:sanitize(p.config)})):[];changed();render();status('백업을 불러왔어요.');}));content.append(node('h3','백업 복원'),restore);}
+ const restore=node('input',null,{type:'file',accept:'.json','aria-label':'백업 파일 복원'});restore.addEventListener('change',run(async()=>{const f=restore.files[0];if(!f)return;if(f.size>44*1024*1024)throw Error('백업 파일이 너무 커요.');const data=JSON.parse(await f.text());if(!data||data.version!==1||!data.config||typeof data.config!=='object'||Array.isArray(data.config)||!Array.isArray(data.assets)||data.assets.length>20)throw Error('Theme Studio 백업 파일이 아니에요.');
+ const restored=[];for(const a of data.assets){if(!a||typeof a.blob!=='string'||!/^data:[a-z0-9.+/-]*;base64,[a-z0-9+/=]*$/i.test(a.blob))throw Error('잘못된 파일 데이터예요.');const [header,b64]=a.blob.split(',');const bytes=Uint8Array.from(atob(b64),x=>x.charCodeAt(0));restored.push({...a,blob:new Blob([bytes],{type:header.slice(5).split(';')[0]})});}
+ const valid=validateAssets(restored);if(valid.length!==restored.length||new Set(valid.map(a=>a.id)).size!==valid.length)throw Error('파일 크기 또는 형식을 확인해 주세요.');if(!confirm('현재 설정·업로드 파일·프리셋을 백업 내용으로 교체할까요?'))return;
+ const nextConfig=sanitize(data.config),nextPresets=sanitizePresets(data.presets,true);
+ config=nextConfig;assets=valid;presets=nextPresets;changed();render();status('백업을 불러왔어요.');}));content.append(node('h3','백업 복원'),restore);}
 // OOC archive: separate IndexedDB records; never sent to the chat or iframe.
 const OOC_PREFIX='ooc:';
 let oocOpenId=null,oocEditing=null,oocQuery='',oocExportFormat='md';
@@ -11330,8 +11346,8 @@ function render(){for(const b of shadow.querySelectorAll('[data-tab]'))b.setAttr
 function watchFrames(){refreshRoomAvatar();for(const f of frameElements()){if(seen.has(f))continue;seen.add(f);f.addEventListener('load',()=>sendInitialState(f.contentWindow));sendInitialState(f.contentWindow);}}
 let structureQueued=false;
 new MutationObserver(records=>{if(!records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1)))return;if(structureQueued)return;structureQueued=true;requestAnimationFrame(()=>{structureQueued=false;watchFrames();dockButton();if(!host.isConnected)document.documentElement.append(host);if(!document.getElementById(STYLE))paint();});}).observe(document.documentElement,{childList:true,subtree:true});
-window.addEventListener('pageshow',()=>{watchFrames();paint();frameElements().forEach(f=>sendInitialState(f.contentWindow));});
-window.addEventListener('pagehide',()=>{if(saveTimer){clearTimeout(saveTimer);persist().catch(()=>{});}});
+window.addEventListener('pageshow',()=>{watchFrames();paint();dockButton();frameElements().forEach(f=>sendInitialState(f.contentWindow));});
+window.addEventListener('pagehide',()=>{if(saveTimer)enqueueThemeSave();});
 refreshRoomAvatar();render();await installAssets();watchFrames();dockButton();connection();
 window.addEventListener('popstate',refreshRoomAvatar);setInterval(refreshRoomAvatar,500);
 })();
