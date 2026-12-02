@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Room Manager (iOS)
 // @namespace    zeta-room-manager-ios
-// @version      0.20.103
+// @version      0.20.104
 // @description  iOS/Stay용. 별명과 플롯명·캐릭터명·제작자명 검색, 화면/네이티브 로드 데이터 기반 수동 전체 수집.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -15,7 +15,7 @@
   'use strict';
   if (window.top !== window.self) return;
 
-  const SCRIPT_VERSION = '0.20.103';
+  const SCRIPT_VERSION = '0.20.104';
   window.__zrmRoomManagerVersion = SCRIPT_VERSION;
   window.__zrmRoomManagerIosVersion = SCRIPT_VERSION;
 
@@ -309,7 +309,16 @@
     return Math.max(0, LIST_SCROLL_QUIET_MS - (Date.now() - lastListScrollAt));
   }
 
+  function hasPendingCollectedData() {
+    return Object.keys(pendingIndex).length > 0 || Object.keys(pendingPlotMeta).length > 0;
+  }
+
   function saveStateNow(force = false) {
+    // Normal rendering remains lazy. Explicit final saves must not abandon collected metadata.
+    if (force === true && !dataLoaded && hasPendingCollectedData()) {
+      ensureDataLoaded();
+      stateDirty = true;
+    }
     if (force !== true) { stateDirty = true; searchRevision++; }
     clearTimeout(saveTimer);
     saveTimer = null;
@@ -326,7 +335,7 @@
     saveTimer = null;
     // 아직 안 읽은 덩어리는 건드리지 않는다. 저장본이 그대로 남아 있어야 한다.
     if (!dataLoaded) {
-      stateDirty = false;
+      stateDirty = hasPendingCollectedData();
       return;
     }
     try {
@@ -2831,6 +2840,7 @@
   }
 
   function exportRoomManagerData() {
+    ensureDataLoaded();
     saveStateNow();
     const payload = {
       format: 'zeta-room-manager-backup',
@@ -4539,6 +4549,7 @@
         alert('별명을 저장하지 못했습니다. 브라우저 저장 공간을 확인해 주세요.');
         return;
       }
+      if (!dataLoaded && !peekEntry(record.key)?.href) ensureDataLoaded();
       const previous = peekEntry(record.key) || {};
       // Existing searchable entries read aliases from the authoritative map; no index rewrite needed.
       if (!previous.type || !previous.href) {
