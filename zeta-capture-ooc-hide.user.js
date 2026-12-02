@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture OOC Hide
 // @namespace    zeta-capture-ooc-hide
-// @version      0.1.12
+// @version      0.1.13
 // @description  Zeta 캡처 미리보기에서 내 말풍선과 내레이터의 OOC: 구문을 인식해 골라 제거합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -464,10 +464,7 @@
     const connectedNodes = nodes.filter(node => node?.parentNode === parent);
     if (!connectedNodes.length) return;
 
-    const marker = document.createComment('zeta-ooc-hidden');
-    parent.insertBefore(marker, connectedNodes[0]);
-    connectedNodes.forEach(node => node.remove());
-    detached.push({ marker, nodes: connectedNodes, parent });
+    detachNodes(parent, connectedNodes);
 
     const chat = parent.closest?.('.chat') || (parent instanceof Element && parent.classList.contains('chat') ? parent : null);
     if (chat instanceof Element) chat.classList.add(COMPACT_CLASS);
@@ -478,6 +475,16 @@
         parent.classList.add(COMPACT_CLASS);
       }
     }
+  }
+
+  // Every removed node, including layout whitespace, has an undo marker.
+  function detachNodes(parent, nodes) {
+    const connected = nodes.filter(node => node?.parentNode === parent);
+    if (!connected.length) return;
+    const marker = document.createComment('zeta-ooc-hidden');
+    parent.insertBefore(marker, connected[0]);
+    connected.forEach(node => node.remove());
+    detached.push({ marker, nodes: connected, parent });
   }
 
   function restoreDetached() {
@@ -495,22 +502,26 @@
     allChatRoots().forEach(chat => {
       // 숨긴 OOC가 끝에 있었을 때 React/markdown이 남긴 " " 텍스트 노드가
       // whitespace-pre-wrap에서 한 줄처럼 남는 것을 제거한다.
-      while (isWhitespaceText(chat.lastChild)) chat.lastChild.remove();
-      while (isWhitespaceText(chat.firstChild)) chat.firstChild.remove();
+      // Gather before detaching; a comment marker must not interrupt the next trim.
+      const trailing = [];
+      for (let node = chat.lastChild; isWhitespaceText(node); node = node.previousSibling) trailing.unshift(node);
+      detachNodes(chat, trailing);
+      const leading = [];
+      for (let node = chat.firstChild; isWhitespaceText(node); node = node.nextSibling) leading.push(node);
+      detachNodes(chat, leading);
 
-      // 끝에 빈 문단/BR이 남아 있으면 같이 접는다.
-      let changed = true;
-      while (changed && chat.lastChild) {
-        changed = false;
-        const last = chat.lastChild;
-        if (last.nodeType === Node.ELEMENT_NODE && last.nodeName === 'BR') {
-          last.remove();
-          changed = true;
-        } else if (last instanceof Element && ['P', 'DIV'].includes(last.nodeName) && !normalizeText(last.textContent) && !last.querySelector('img,video,svg,canvas')) {
-          last.remove();
-          changed = true;
-        }
+      // Ignore our own undo markers while scanning the trailing layout nodes.
+      const tail = [];
+      for (let node = chat.lastChild; node; node = node.previousSibling) {
+        if (node.nodeType === Node.COMMENT_NODE && node.nodeValue === 'zeta-ooc-hidden') continue;
+        const empty = isWhitespaceText(node)
+          || (node.nodeType === Node.ELEMENT_NODE && node.nodeName === 'BR')
+          || (node instanceof Element && ['P','DIV'].includes(node.nodeName) && !normalizeText(node.textContent) && !node.querySelector('img,video,svg,canvas'));
+        if (!empty) break;
+        tail.unshift(node);
       }
+      // Mark each node independently to preserve its position relative to other undo markers.
+      tail.forEach(node => detachNodes(chat, [node]));
       chat.classList.add(COMPACT_CLASS);
     });
   }
