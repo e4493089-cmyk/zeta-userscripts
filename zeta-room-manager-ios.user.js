@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Room Manager (iOS)
 // @namespace    zeta-room-manager-ios
-// @version      0.20.102
+// @version      0.20.103
 // @description  iOS/Stay용. 별명과 플롯명·캐릭터명·제작자명 검색, 화면/네이티브 로드 데이터 기반 수동 전체 수집.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -15,7 +15,7 @@
   'use strict';
   if (window.top !== window.self) return;
 
-  const SCRIPT_VERSION = '0.20.102';
+  const SCRIPT_VERSION = '0.20.103';
   window.__zrmRoomManagerVersion = SCRIPT_VERSION;
   window.__zrmRoomManagerIosVersion = SCRIPT_VERSION;
 
@@ -109,6 +109,48 @@
     }
   }
 
+  // One authoritative alias map. An empty string is an explicit reset, not missing data.
+  const hasOwn = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
+  let lastSavedAliases = null;
+  function aliasFor(key, legacy = '') {
+    return normalizeText(hasOwn(state.aliases, key) ? state.aliases[key] : legacy);
+  }
+  function entryAlias(entry) {
+    if (!entry) return '';
+    return entry.type && entry.id ? aliasFor(keyOf(entry.type, entry.id), entry.alias) : normalizeText(entry.alias);
+  }
+  function rememberLegacyAlias(key, alias) {
+    if (!alias || hasOwn(state.aliases, key)) return;
+    state.aliases[key] = alias;
+    searchRevision++;
+  }
+  function saveAliasesNow() {
+    try {
+      const json = JSON.stringify({ version: STATE_VERSION, aliases: state.aliases });
+      if (json !== lastSavedAliases) {
+        localStorage.setItem(ALIAS_KEY, json);
+        lastSavedAliases = json;
+      }
+      return true;
+    } catch (_) { return false; }
+  }
+  function setAlias(key, value) {
+    const had = hasOwn(state.aliases, key), before = state.aliases[key];
+    const alias = normalizeText(value);
+    state.aliases[key] = alias;
+    if (!saveAliasesNow()) {
+      if (had) state.aliases[key] = before;
+      else delete state.aliases[key];
+      return false;
+    }
+    if (!had || before !== alias) searchRevision++;
+    return true;
+  }
+  function indexWithAliases(index) {
+    return Object.fromEntries(Object.entries(index).map(([key, entry]) =>
+      [key, entry && typeof entry === 'object' ? { ...entry, alias: aliasFor(key, entry.alias) } : entry]));
+  }
+
   // 화면에서 주운 항목을 저장본과 합친다. 저장본의 이름을 지우지 않는다.
   function mergeHarvestedEntry(stored, fresh) {
     if (!stored) return fresh;
@@ -169,6 +211,7 @@
     searchRevision++;
     if (dataLoaded) dataPlotMeta[id] = value;
     else pendingPlotMeta[id] = value;
+    plotLookupDirty = true;
   }
 
   function ensureDataLoaded() {
@@ -181,6 +224,7 @@
     dataIndex = loaded.index;
     dataPlotMeta = loaded.plotMeta;
 
+    const hadPendingEntries = Object.keys(pendingIndex).length > 0;
     for (const [key, entry] of Object.entries(pendingIndex)) {
       dataIndex[key] = mergeHarvestedEntry(dataIndex[key], entry);
       delete pendingIndex[key];
@@ -207,6 +251,7 @@
     // 한 번만 도는 정리 작업도 여기서 돈다. 시작할 때 돌리면 큰 덩어리를 읽게 된다.
     cleanupLegacyState();
     cleanupOldApiFlags();
+    if (hadPendingEntries || heldMeta.length) saveState();
   }
 
   function loadStoredData() {
@@ -265,10 +310,10 @@
   }
 
   function saveStateNow(force = false) {
-    searchRevision++;
-    if (force !== true) stateDirty = true;
+    if (force !== true) { stateDirty = true; searchRevision++; }
     clearTimeout(saveTimer);
     saveTimer = null;
+    saveAliasesNow();
     if (!stateDirty) return;
     // Explicit collection accumulates changes in memory and commits once on exit.
     if ((collectionRunning() || convertRunning) && force !== true) return;
@@ -279,13 +324,6 @@
     }
     clearTimeout(saveTimer);
     saveTimer = null;
-    try {
-      localStorage.setItem(ALIAS_KEY, JSON.stringify({
-        version: STATE_VERSION,
-        aliases: state.aliases
-      }));
-    } catch (_) {}
-
     // 아직 안 읽은 덩어리는 건드리지 않는다. 저장본이 그대로 남아 있어야 한다.
     if (!dataLoaded) {
       stateDirty = false;
@@ -295,7 +333,7 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         version: STATE_VERSION,
         aliases: state.aliases,
-        index: dataIndex,
+        index: indexWithAliases(dataIndex),
         plotMeta: dataPlotMeta
       }));
       stateDirty = false;
@@ -357,12 +395,13 @@
 
   // 전부 지우고 처음부터 다시 수집한다. 별명은 유지된다.
   window.zrmResetIndex = function () {
+    if (!requireCollectionIdle()) return '작업 진행 중';
     resetCollectedIndex();
     return '인덱스를 비웠습니다. 별명은 그대로입니다. 대화방/플롯 목록에서 전체 수집을 다시 실행해 주세요.';
   };
 
   function deleteAllRoomManagerData() {
-    if (roomCollectionPromise || plotCollectionPromise || roomCollectionProgress.running || plotCollectionProgress.running) {
+    if (collectionBusy()) {
       alert('수집 중에는 데이터를 삭제할 수 없습니다. 먼저 중지를 눌러 주세요.');
       return false;
     }
@@ -405,6 +444,9 @@
       try { localStorage.removeItem(key); } catch (_) {}
     }
 
+    lastSavedAliases = null;
+    stateDirty = false;
+    searchRevision++;
     roomCollectionProgress = { running: false, count: 0 };
     plotCollectionProgress = { running: false, count: 0 };
     renderCollectionTools();
@@ -1204,7 +1246,7 @@
     const metaCharacters = Array.isArray(meta?.characterNames) ? meta.characterNames : [];
     const metaCreators = Array.isArray(meta?.creatorNames) ? meta.creatorNames : [];
     return [
-      entry?.alias,
+      entryAlias(entry),
       entry?.original,
       meta?.name,
       ...characters,
@@ -1222,7 +1264,7 @@
   // 숨기면 영영 찾을 수 없으므로, 플롯명 → 대체 표기 순으로 보여준다.
   function entryTitle(entry) {
     const meta = plotMetaForEntry(entry);
-    return normalizeText(entry?.alias)
+    return entryAlias(entry)
       || normalizeText(entry?.original)
       || normalizeText(meta && meta.name)
       || '(제목 없음)';
@@ -1260,7 +1302,8 @@
 
   function searchDetail(entry, fallback) {
     const parts = [];
-    if (normalizeText(entry?.alias) && normalizeText(entry?.original) && entry.alias !== entry.original) {
+    const alias = entryAlias(entry);
+    if (alias && normalizeText(entry?.original) && alias !== entry.original) {
       parts.push(entry.original);
     }
     const meta = plotMetaForEntry(entry);
@@ -1454,6 +1497,15 @@
 
   function collectionRunning() {
     return Boolean(roomCollectionProgress.running || plotCollectionProgress.running);
+  }
+
+  function collectionBusy() {
+    return Boolean(roomCollectionPromise || plotCollectionPromise || collectionRunning() || convertRunning || plotDeleting);
+  }
+  function requireCollectionIdle() {
+    if (!collectionBusy()) return true;
+    alert('다른 수집 또는 삭제 작업이 진행 중입니다. 먼저 작업을 끝내거나 중지해 주세요.');
+    return false;
   }
 
   async function holdScreenAwake() {
@@ -1696,7 +1748,7 @@
   async function collectFailedRooms(failures) {
     const list = (Array.isArray(failures) ? failures : []).filter(item => item && item.url);
     if (!list.length) return;
-    if (convertRunning) return;
+    if (convertRunning || !requireCollectionIdle()) return;
     const agreed = await askCollectionConfirm({
       title: '실패한 방 ' + list.length + '개를 직접 열어 이름을 수집할까요?',
       lines: [
@@ -1706,7 +1758,7 @@
       ],
       okLabel: '수집 시작'
     });
-    if (!agreed) return;
+    if (!agreed || !requireCollectionIdle()) return;
 
     convertRunning = true;
     convertAborted = false;
@@ -2247,6 +2299,7 @@
       return false;
     }
     if (roomCollectionPromise) return roomCollectionPromise;
+    if (!requireCollectionIdle()) return false;
 
     roomCollectionPromise = (async () => {
       collectionAborted = false;
@@ -2637,6 +2690,7 @@
       return false;
     }
     if (plotCollectionPromise) return plotCollectionPromise;
+    if (!requireCollectionIdle()) return false;
 
     plotCollectionPromise = (async () => {
       collectionAborted = false;
@@ -2785,7 +2839,7 @@
       state: {
         version: STATE_VERSION,
         aliases: state.aliases,
-        index: state.index,
+        index: indexWithAliases(state.index),
         plotMeta: state.plotMeta
       }
     };
@@ -2801,7 +2855,55 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  // Validate the complete backup before modifying any live data. Legacy raw state is supported.
+  function parseRoomManagerBackup(parsed) {
+    const incoming = parsed && parsed.format === 'zeta-room-manager-backup' ? parsed.state : parsed;
+    const record = x => x !== null && typeof x === 'object' && !Array.isArray(x);
+    const fail = () => { throw new Error('올바른 Room Manager 백업 파일이 아닙니다.'); };
+    if (!record(incoming) || !['aliases','index','plotMeta'].some(k => hasOwn(incoming, k))) fail();
+    if (parsed?.format === 'zeta-room-manager-backup' && parsed.version !== 1) fail();
+    const safeKey = k => k && !['__proto__','constructor','prototype'].includes(k);
+    const roomKey = k => /^(room|plot):.+$/.test(k);
+    const map = (key, convert) => {
+      if (!hasOwn(incoming, key)) return {};
+      if (!record(incoming[key])) fail();
+      return Object.fromEntries(Object.entries(incoming[key]).map(([k,v]) => {
+        if (!safeKey(k)) fail();
+        return [k, convert(k,v)];
+      }));
+    };
+    const aliases = map('aliases',(k,v) => { if (!roomKey(k) || typeof v !== 'string') fail(); return v; });
+    const index = map('index',(k,v) => {
+      if (!roomKey(k) || !record(v)) fail();
+      const split = k.indexOf(':'), type=k.slice(0,split), id=k.slice(split+1);
+      if ((v.type != null && v.type !== type) || (v.id != null && String(v.id) !== id)) fail();
+      if (v.href != null && (typeof v.href !== 'string' || (v.href.trim() && !/^(\/(?!\/)|https?:\/\/)/i.test(v.href.trim())))) fail();
+      for (const name of ['characterNames','creatorNames']) if (v[name]!=null && !Array.isArray(v[name])) fail();
+      return {...v,type,id};
+    });
+    const plotMeta = map('plotMeta',(k,v) => {
+      if (!record(v)) fail();
+      for (const name of ['characterNames','creatorNames']) if (v[name]!=null && !Array.isArray(v[name])) fail();
+      return {...v};
+    });
+    return {aliases,index,plotMeta};
+  }
+  function mergeRoomManagerBackup(incoming) {
+    ensureDataLoaded();
+    const aliases={...state.aliases,...incoming.aliases};
+    const index={...dataIndex,...incoming.index};
+    const plotMeta={...dataPlotMeta,...incoming.plotMeta};
+    // Explicit empty aliases must not be resurrected by older index copies.
+    for(const [key,entry] of Object.entries(index)){
+      const alias=normalizeText(entry && entry.alias);
+      if(alias && !hasOwn(aliases,key)) aliases[key]=alias;
+    }
+    state.aliases=aliases;dataIndex=index;dataPlotMeta=plotMeta;
+    plotLookup=null;plotLookupDirty=true;searchRevision++;
+  }
+
   function importRoomManagerData() {
+    if (!requireCollectionIdle()) return;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'application/json,.json';
@@ -2810,25 +2912,11 @@
       const file = input.files && input.files[0];
       if (!file) return input.remove();
       try {
-        const parsed = JSON.parse(await file.text());
-        const incoming = parsed && parsed.format === 'zeta-room-manager-backup' ? parsed.state : parsed;
-        if (!incoming || typeof incoming !== 'object') throw new Error('올바른 Room Manager 백업 파일이 아닙니다.');
-
-        const aliases = incoming.aliases && typeof incoming.aliases === 'object' ? incoming.aliases : {};
-        const index = incoming.index && typeof incoming.index === 'object' ? incoming.index : {};
-        const plotMeta = incoming.plotMeta && typeof incoming.plotMeta === 'object' ? incoming.plotMeta : {};
-
-        Object.assign(state.aliases, aliases);
-        Object.assign(state.index, index);
-        Object.assign(state.plotMeta, plotMeta);
-
-        // 예전/부분 백업에서 aliases 맵이 빠졌더라도 index.alias가 있으면 복구한다.
-        for (const [key, entry] of Object.entries(state.index)) {
-          const alias = normalizeText(entry && entry.alias);
-          if (alias && !normalizeText(state.aliases[key])) state.aliases[key] = alias;
-        }
+        const incoming = parseRoomManagerBackup(JSON.parse(await file.text()));
+        if (!requireCollectionIdle()) return;
+        mergeRoomManagerBackup(incoming);
         saveStateNow();
-        localStorage.setItem(PLOT_COLLECTION_STAMP_KEY, String(Date.now()));
+        if (Object.values(incoming.index).some(entry => entry.type === 'plot')) localStorage.setItem(PLOT_COLLECTION_STAMP_KEY, String(Date.now()));
         scheduleRefresh();
         alert('불러오기 완료 · 저장된 플롯 ' + plotCollectionCount() + '개');
       } catch (error) {
@@ -3200,7 +3288,7 @@
   }
 
   async function startSelectedPlotDelete() {
-    if (!plotDeleteMode || plotDeleting) return;
+    if (!plotDeleteMode || plotDeleting || !requireCollectionIdle()) return;
     const targets = [...plotDeleteSelectedIds].map(id => ({
       id,
       name: plotDeleteSelectedNames.get(id) || id
@@ -3215,7 +3303,7 @@
       ],
       okLabel: '삭제'
     });
-    if (!agreed || !plotDeleteMode) return;
+    if (!agreed || !plotDeleteMode || !requireCollectionIdle()) return;
 
     plotDeleting = true;
     const previousObserverSuspend = suspendObserverRefresh;
@@ -4125,8 +4213,8 @@
 
     const key = keyOf(type, id);
     const previous = { ...(peekEntry(key) || {}) };
-    const alias = normalizeText(state.aliases[key] || previous.alias);
-    if (alias && state.aliases[key] !== alias) state.aliases[key] = alias;
+    const alias = aliasFor(key, previous.alias);
+    rememberLegacyAlias(key, alias);
     // 제타가 실제로 그려준 방이면 사라진 방이 아니다.
     delete previous.missingSince;
 
@@ -4274,8 +4362,8 @@
 
   function applyAlias(record) {
     const indexed = peekEntry(record.key) || {};
-    const alias = normalizeText(state.aliases[record.key] || indexed.alias);
-    if (alias && state.aliases[record.key] !== alias) state.aliases[record.key] = alias;
+    const alias = aliasFor(record.key, indexed.alias);
+    rememberLegacyAlias(record.key, alias);
     record.alias = alias;
     const nextTitle = alias || record.original;
     if (normalizeText(record.titleEl.textContent) !== nextTitle) record.titleEl.textContent = nextTitle;
@@ -4359,7 +4447,7 @@
       link: record.link,
       titleEl: record.titleEl,
       original: record.original,
-      alias: normalizeText(state.aliases[record.key])
+      alias: aliasFor(record.key, peekEntry(record.key)?.alias)
     };
   }
 
@@ -4442,21 +4530,26 @@
 
     const input = overlay.querySelector('input');
     overlay.querySelector('strong').textContent = record.original;
-    input.value = normalizeText(state.aliases[record.key]);
+    input.value = aliasFor(record.key, peekEntry(record.key)?.alias);
 
     const close = () => overlay.remove();
     const commit = value => {
       const alias = normalizeText(value);
-      if (alias) state.aliases[record.key] = alias;
-      else delete state.aliases[record.key];
+      if (!setAlias(record.key, alias)) {
+        alert('별명을 저장하지 못했습니다. 브라우저 저장 공간을 확인해 주세요.');
+        return;
+      }
       const previous = peekEntry(record.key) || {};
-      putEntry(record.key, {
+      // Existing searchable entries read aliases from the authoritative map; no index rewrite needed.
+      if (!previous.type || !previous.href) {
+        putEntry(record.key, {
         ...previous, type: record.type, id: record.id,
         original: record.original, alias,
         href: record.link?.href || previous.href || (record.type === 'room' ? '/ko/rooms/' + record.id : ''),
         image: (record.link || record.item)?.querySelector('img')?.src || previous.image || ''
-      });
-      saveState();
+        });
+        saveState();
+      }
       close();
       refresh();
     };
@@ -4498,13 +4591,8 @@
 
     const key = keyOf('room', roomId);
     const entry = peekEntry(key) || {};
-    const alias = normalizeText(state.aliases[key] || entry.alias);
-
-    // 목록에 들르지 않아도 검색이 바로 별명을 찾게 인덱스에도 반영한다.
-    if (entry.type === 'room' && normalizeText(entry.alias) !== alias) {
-      putEntry(key, { ...entry, alias });
-      saveState();
-    }
+    const alias = aliasFor(key, entry.alias);
+    rememberLegacyAlias(key, alias);
 
     // 헤더는 제타가 그린 원래 이름 그대로 둔다. 별명은 메뉴에서만 보여 준다.
     // 이전 버전이 씌워 둔 별명이 남아 있으면 원래 이름으로 되돌린다.
@@ -4644,7 +4732,7 @@
       id: roomId,
       href: previous.href || location.pathname,
       original: normalizeText(previous.original || (plot && (plot.name || plot.title))),
-      alias: normalizeText(state.aliases[key]),
+      alias: aliasFor(key, previous.alias),
       image: previous.image || normalizeText(plot && (plot.imageUrl || plot.initialRoomImageUrl)) || '',
       plotId: plotId || previous.plotId || '',
       originatedId: originatedId || previous.originatedId || '',
@@ -4778,8 +4866,12 @@
       box = document.createElement('div');
       box.id = NATIVE_RESULTS_ID;
     }
+    const input = nativeRoomSearchInput();
+    const searchRow = input?.closest('.p-4');
+    const searchBlock = searchRow?.parentElement;
+    const renderHost = searchBlock || host;
     const renderKey = JSON.stringify([q, status, deadCount, matches.map(entry => [entry.id, entry.href, entryTitle(entry), searchDetail(entry, ''), entry.image])]);
-    if (box.__zrmRenderKey === renderKey && box.parentElement === host) return;
+    if (box.__zrmRenderKey === renderKey && box.parentElement === renderHost) return;
     box.__zrmRenderKey = renderKey;
     box.textContent = '';
 
@@ -4838,10 +4930,6 @@
       ));
     }
     if (status) box.appendChild(noteElement(status));
-
-    const input = nativeRoomSearchInput();
-    const searchRow = input?.closest('.p-4');
-    const searchBlock = searchRow?.parentElement;
 
     // ZETA의 virtualizer가 직접 관리하는 spacer / virtual item 형제 사이에는
     // Room Manager 노드를 절대 끼워 넣지 않는다.
