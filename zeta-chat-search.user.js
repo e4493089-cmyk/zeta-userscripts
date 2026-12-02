@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Chat Search
 // @namespace    zeta-chat-search
-// @version      0.3.12
+// @version      0.3.13
 // @description  대화창 안에서 지난 대화를 검색합니다. 읽은 대화는 브라우저에 색인해 두고 다음부터는 다시 훑지 않습니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -79,7 +79,7 @@
 
   if (window.top !== window.self && !inChatFrame) return;
 
-  const SCRIPT_VERSION = '0.3.12';
+  const SCRIPT_VERSION = '0.3.13';
   window.__zetaChatSearchVersion = SCRIPT_VERSION;
 
   const MENU_ROW_ID = 'zeta-chat-search-menu';
@@ -200,6 +200,7 @@
       for (const row of rows) store.put(row);
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('색인 저장 중단'));
     });
   }
 
@@ -497,9 +498,10 @@
   }
 
   function readRenderedMessages(roomId, bodies = null) {
-    const rows = new Map();
-    for (const body of bodies || chatLog()?.querySelectorAll(MESSAGE_SELECTOR) || []) {
-      if (!body.isConnected || body.querySelector('.zeta-capture-user-mask')) continue;
+    const rows = new Map(), log = chatLog();
+    if (!log) return [];
+    for (const body of bodies || log.querySelectorAll(MESSAGE_SELECTOR)) {
+      if (!body.isConnected || !log.contains(body) || body.querySelector('.zeta-capture-user-mask')) continue;
       const id = renderedMessageId(body);
       if (!id) continue;
       const role = roleOf(body);
@@ -535,9 +537,10 @@
     return value.length + ':' + (hash >>> 0);
   }
 
-  async function captureRendered(seenKeys = null, indexedKeys = null, bodies = null) {
+  async function captureRendered(seenKeys = null, indexedKeys = null, bodies = null, scope = null) {
     const roomId = currentRoomId();
     if (!roomId) return 0;
+    if (scope && !indexScopeValid(scope)) throw new Error('대화방이 바뀌어 색인을 중단했어요.');
     if (roomId !== knownRoomId) {
       knownRoomId = roomId;
       knownKeys.clear();
@@ -559,9 +562,11 @@
 
     try {
       await saveMessages(rowsToSave);
-    } catch (_) {
+    } catch (error) {
+      if (scope) throw error;
       return 0;
     }
+    if (scope && !indexScopeValid(scope)) throw new Error('대화방이 바뀌어 색인을 중단했어요.');
     if (knownRoomId === roomId) {
       for (const row of rowsToSave) knownKeys.set(row.key, indexedSignature(row));
     }
@@ -587,6 +592,14 @@
   // 대화 전체 저장이 쓰는 방식이다. 먼저 끝까지 빠르게 올라가 제타가 옛
   // 대화를 붙이게 하고, 그다음 내려오며 꼼꼼히 읽는다. 가상 스크롤은 화면에
   // 든 것만 그리므로, 올라가며 읽는 것만으로는 중간이 빈다.
+  function indexScopeValid(scope) {
+    return currentRoomId() === scope.roomId && scope.log.isConnected && chatLog() === scope.log;
+  }
+  function requireIndexScope(scope) {
+    if (!indexScopeValid(scope)) throw new Error('대화방이 바뀌어 색인을 중단했어요.');
+    if (scope.log.querySelector('.zeta-capture-user-mask')) throw new Error('캡처 이름 가리기를 종료한 뒤 색인해 주세요.');
+  }
+
   async function deepIndex(onProgress) {
     const log = chatLog();
     const roomId = currentRoomId();
@@ -594,10 +607,13 @@
 
     deepLoadRunning = true;
     deepLoadAborted = false;
+    const scope = { log, roomId };
+    try {
     const reverse = logIsReverse(log);
     const seenKeys = new Set();
     // "새로 색인"은 현재 탭에서 처음 본 수가 아니라 실제 저장소에 없던 수여야 한다.
     const storedRows = await loadRoomMessages(roomId);
+    requireIndexScope(scope);
     const indexedKeys = new Set(storedRows.map(row => row.key));
     knownRoomId = roomId;
     knownKeys.clear();
@@ -607,17 +623,18 @@
     let reachedOldest = false;
     let reachedNewest = false;
 
-    try {
       // 1단계 — 끝까지 올라가기. 높이가 더 늘지 않으면 과거 대화를 전부 붙였다고 본다.
       let stable = 0;
       while (!deepLoadAborted && stable < 4) {
+        requireIndexScope(scope);
         const beforeHeight = log.scrollHeight;
         log.scrollTo({
           top: reverse ? -(log.scrollHeight + log.clientHeight) : 0,
           behavior: 'auto'
         });
         await sleep(320);
-        added += await captureRendered(seenKeys, indexedKeys);
+        requireIndexScope(scope);
+        added += await captureRendered(seenKeys, indexedKeys, null, scope);
         stable = Math.abs(log.scrollHeight - beforeHeight) > 2 ? 0 : stable + 1;
         onProgress?.(added, 'up');
       }
@@ -626,10 +643,12 @@
       // 2단계 — 내려오며 읽기. 한 화면보다 좁게 움직여 가상 스크롤 누락을 줄인다.
       let guard = 0;
       while (!deepLoadAborted && guard++ < 3000) {
+        requireIndexScope(scope);
         const beforeTop = log.scrollTop;
         log.scrollBy({ top: Math.max(240, log.clientHeight * 0.6), behavior: 'auto' });
         await sleep(110);
-        added += await captureRendered(seenKeys, indexedKeys);
+        requireIndexScope(scope);
+        added += await captureRendered(seenKeys, indexedKeys, null, scope);
         onProgress?.(added, 'down');
 
         const moved = Math.abs(log.scrollTop - beforeTop) > 2;
@@ -651,6 +670,7 @@
 
       const completed = !deepLoadAborted && reachedOldest && reachedNewest;
       if (completed) {
+        requireIndexScope(scope);
         removed = await pruneMissingRoomMessages(roomId, seenKeys);
       }
       return { added, removed, completed };
@@ -1011,6 +1031,7 @@
 
     let rows = [];
     const reload = async () => {
+      if (!panel.isConnected || currentRoomId() !== roomId) return rows;
       await captureRendered();
       rows = await loadRoomMessages(roomId);
       return rows;
@@ -1120,6 +1141,7 @@
       }
       moreButton.textContent = '중지';
       render();
+      try {
       const result = await deepIndex((count, phase) => {
         status((phase === 'up' ? '옛 대화를 불러오는 중' : '내려오며 꼼꼼히 읽는 중') +
           ' · 새로 색인 ' + count.toLocaleString() + '개');
@@ -1136,6 +1158,11 @@
       status((deepLoadAborted ? '색인 중지됨 · ' : (result.completed ? '색인 완료 · ' : '색인 일부 완료 · ')) +
         '새로 색인 ' + result.added.toLocaleString() + '개' + cleanupText +
         ' · 전체 ' + rows.length.toLocaleString() + '개');
+      } catch(error) {
+        status('색인 중단: ' + (error?.message || String(error)));
+      } finally {
+        moreButton.textContent = '이 방 전체 색인하기';
+      }
     });
 
     status('색인을 읽는 중…');
