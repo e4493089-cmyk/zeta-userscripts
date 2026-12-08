@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.40
+// @version      1.1.41
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -2029,11 +2029,8 @@
     ========================================================= */
 
     html.${ACTIVE} .kt-theme-dialog {
-      width: min(343px, calc(100vw - 32px)) !important;
-      max-width: 343px !important;
+      /* Native popup owns its size, padding, positioning and transform. */
       box-sizing: border-box !important;
-      overflow: hidden !important;
-      padding: 32px 14px 16px !important;
       background: #FFFFFF !important;
       border: 1px solid #DEE5E9 !important;
       border-radius: 16px !important;
@@ -10419,50 +10416,35 @@
       const layerText = normalizeText(layer.textContent);
       if (!isTargetDialog(layerText)) return;
 
-      layer.classList.add('kt-theme-dialog-layer');
-
-      let dialog = findSmallestDialog(layer, isTargetDialog);
-
-      if (!dialog) {
-        dialog = Array.from(layer.querySelectorAll('div'))
-          .filter(el => isTargetDialog(normalizeText(el.textContent)) && el.querySelectorAll('button').length >= 2)
-          .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length)[0];
+      // Only theme actual rounded cards. Never put dialog geometry on full-screen
+      // overlays, portal containers or keyboard-avoidance wrappers.
+      const isBackdrop = el => {
+        const cls = String(el.className || '').split(/\s+/);
+        return el === document.body || el.id === 'portal-container' ||
+          cls.includes('inset-0') || (cls.includes('fixed') &&
+            (cls.includes('w-full') || cls.includes('h-full') || cls.includes('w-screen') || cls.includes('h-screen')));
+      };
+      const isCard = el => {
+        const cls = String(el.className || '').split(/\s+/);
+        return !isBackdrop(el) && cls.some(k => /^rounded(?:-|$)/.test(k)) &&
+          isTargetDialog(normalizeText(el.textContent)) &&
+          el.querySelectorAll('button').length >= 2;
+      };
+      const candidates = [layer, ...layer.querySelectorAll('div, [role="dialog"]')].filter(isCard);
+      const panels = candidates.filter(el => !candidates.some(other => other !== el && el.contains(other)));
+      const panel = panels.sort((a,b)=>a.querySelectorAll('*').length-b.querySelectorAll('*').length)[0];
+      if (!panel) return;
+      let backdrop = panel.parentElement;
+      while (backdrop && backdrop !== document.body && !isBackdrop(backdrop)) backdrop = backdrop.parentElement;
+      if (backdrop && backdrop !== document.body && backdrop.id !== 'portal-container') {
+        backdrop.classList.remove('kt-theme-dialog','kt-snapshot-confirm-dialog');
+        backdrop.classList.add('kt-theme-dialog-layer');
       }
-
-      if (!dialog) return;
-
-      let panel = dialog;
-      // v2 host Popup: fixed/inset-0 is the backdrop, not the centered card.
-      // Limit this branch to chat deletion confirmations; other dialogs retain their existing path.
-      const popup = isChatDeleteConfirm(layerText)
-        ? dialog.closest('[data-sentry-component="Popup"][data-sentry-source-file="Popup.tsx"]')
-        : null;
-      const popupCard = popup && Array.from(popup.children).find(el =>
-        isChatDeleteConfirm(normalizeText(el.textContent)) &&
-        el.querySelector('h1,h2,h3,h4,h5,[role="heading"]') &&
-        el.querySelectorAll('button').length >= 2
-      );
-      if (popupCard) {
-        popup.classList.remove('kt-theme-dialog');
-        popup.classList.add('kt-theme-delete-popup-backdrop');
-        panel = popupCard;
-      } else {
-        let p = dialog.parentElement;
-        while (p && p !== layer && p !== document.body) {
-          const cls = String(p.className || '');
-          const txt = normalizeText(p.textContent);
-          if (txt && isTargetDialog(txt) && (cls.includes('rounded') || cls.includes('shadow') || cls.includes('bg-') || p.querySelectorAll('button').length >= 2)) {
-            panel = p;
-          }
-          p = p.parentElement;
-        }
-      }
-
+      panel.classList.remove('kt-theme-dialog-layer','kt-theme-delete-popup-backdrop');
       panel.classList.add('kt-theme-dialog');
-
       if (normalizeText(panel.textContent).includes('스냅샷 생성에 실패하면 피스는 환불돼요')) {
         panel.classList.add('kt-snapshot-confirm-dialog');
-        layer.classList.add('kt-snapshot-confirm-layer');
+        if (backdrop && backdrop !== document.body && backdrop.id !== 'portal-container') backdrop.classList.add('kt-snapshot-confirm-layer');
       }
 
       Array.from(panel.querySelectorAll('button')).forEach(btn => {
