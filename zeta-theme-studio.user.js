@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.41
+// @version      1.1.42
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -11039,6 +11039,11 @@ function css(){
   emit('body:has([role="log"]), body:has([data-sentry-component="BodyView"]), main#contents, #zeta, #zeta > div:has([role="log"]), #zeta div:has([role="log"]), #zeta div:has([data-sentry-component="BodyView"]), [role="log"][aria-label="Chat messages"], [data-sentry-component="BodyView"], .kt-chat-header-layer, .kt-top-spacer, [data-testid="chat-bottom-dock"], [data-testid="chat-bottom-dock"] > .bg-linear-to-b, [data-sentry-component="ChatComposer"], [data-sentry-component="ChatComposer"] > div:last-child, [data-sentry-source-file="ChatRoomInputArea.tsx"]','background:transparent!important;background-image:none!important;');
  }
  if(c.highlightEnabled)emit(`${chat} ${B}`,'background-image:var(--zts-marker,none)!important;background-size:var(--zts-marker-size,auto)!important;background-position:var(--zts-marker-pos,0 0)!important;background-repeat:no-repeat!important;background-origin:border-box!important;');
+
+ // Keep the delete toolbar legible independently of the chat/background palette.
+ const deleteHeader=':is([data-sentry-component="DeleteModeHeader"],header:has([data-testid^="delete-mode-header-"]),#zeta .top-0:has([data-testid^="delete-mode-header-"]))';
+ emit(deleteHeader+' , '+deleteHeader+' > header, '+deleteHeader+' nav','background:#fff!important;background-image:none!important;color:#26343c!important;border-color:#e4e9ec!important;');
+ emit(deleteHeader+' :is(h1,h2,h3,h4,p,span,button,svg)','color:#26343c!important;-webkit-text-fill-color:currentColor!important;');
  return rules.join('\n');
 }
 let paletteKey='',paletteSource='',paletteResult='';
