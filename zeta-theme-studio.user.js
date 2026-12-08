@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.42
+// @version      1.1.43
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -10905,7 +10905,10 @@ const chat=':is([role="log"][aria-label="Chat messages"],[data-sentry-component=
 const U=':is([data-sentry-component="RightTextContent"] [data-sentry-component="ChatBubbleContainer"],.message-context-menu-trigger.bg-bubble-user,.self-end[class*="rounded-l-xl"])';
 const C=':is([data-sentry-component="LeftTextContent"] [data-sentry-component="ChatBubbleContainer"],.message-context-menu-trigger.self-start.bg-gray-sub1,.self-start.bg-white)';
 const B=`:is(${U},${C})`;
-const AV=':is([data-sentry-component="LeftProfile"],[data-sentry-component="RightProfile"],[data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button:has(>img.rounded-full),.shrink-0:has(>img.rounded-full))';
+// The pre-chat profile picker is itself rendered inside the message log.
+// Exclude its cards/list rows from chat-avatar geometry and replacement.
+const PROFILE_PICKER_CONTENT=':is(.kt-profile-picker,[data-key="player-character-select"],[data-sentry-component="PlayerCharacterSelect"],[role="group"][aria-label="My chat profiles"]) *';
+const AV=':is([data-sentry-component="LeftProfile"],[data-sentry-component="RightProfile"],[data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button.shrink-0:has(>img.rounded-full),.shrink-0:has(>img.rounded-full)):not('+PROFILE_PICKER_CONTENT+')';
 const AV_IMG=`:is(${AV} img,img${AV})`;
 
 // Local-only character avatar, one image per chat room, stored separately from theme presets.
@@ -10931,9 +10934,9 @@ function showRoomAvatar(record){
  // Chromium and Safari reject nested :has(). Keep legacy rows and match the v2 left avatar directly.
  const left=':is([data-sentry-component="LeftMessage"],[data-sentry-component="LeftContentView"],.flex:has(> [data-sentry-component="LeftTextContent"]))';
  const sceneLeftAvatar='.flex.flex-row.items-start:not(.ml-auto):has(> .flex-col .message-context-menu-trigger.self-start.bg-gray-sub1) > button.shrink-0 > img.rounded-full';
- const av=':is([data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button:has(>img.rounded-full),.shrink-0:has(>img.rounded-full))';
+ const av=':is([data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button.shrink-0:has(>img.rounded-full),.shrink-0:has(>img.rounded-full)):not('+PROFILE_PICKER_CONTENT+')';
  const root='html.zts-enabled.zts-enabled.zts-enabled '+chat+' ';
- const excluded=':not('+B+' *):not([data-sentry-component="RightProfile"] *):not([data-sentry-component="RightTextContent"] *)';
+ const excluded=':not('+B+' *):not([data-sentry-component="RightProfile"] *):not([data-sentry-component="RightTextContent"] *):not('+PROFILE_PICKER_CONTENT+')';
  const selectors=[root+'[data-sentry-component="LeftProfile"] img',root+'img[data-sentry-component="LeftProfile"]',root+left+' '+av+' img',root+left+' img[data-testid="message-avatar"]',root+left+' > img.rounded-full',root+sceneLeftAvatar].map(q=>q+excluded);
  if(!style){style=document.createElement('style');style.id=ROOM_AVATAR_STYLE;document.documentElement.append(style);}
  style.textContent=selectors.join(',')+'{content:url("'+roomAvatarURL+'")!important;object-fit:cover!important;object-position:center!important;}';
