@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Chat Search
 // @namespace    zeta-chat-search
-// @version      0.3.13
+// @version      0.3.14
 // @description  대화창 안에서 지난 대화를 검색합니다. 읽은 대화는 브라우저에 색인해 두고 다음부터는 다시 훑지 않습니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -1200,7 +1200,9 @@
       row = document.createElement('button');
       row.id = MENU_ROW_ID;
       row.type = 'button';
-      row.textContent = '대화 검색';
+      const label = document.createElement('span');
+      label.textContent = '대화 검색';
+      row.appendChild(label);
       row.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
@@ -1211,6 +1213,16 @@
     // 제타가 메뉴 항목에 쓰는 모양을 그대로 따른다.
     row.removeAttribute('style');
     row.className = anchor.className + ' zcs-menu-row';
+    // Match the native label, not just the outer button: v2 typography lives on its span.
+    const nativeLabel = Array.from(anchor.querySelectorAll('span')).find(el => clean(el.textContent) === clean(anchor.textContent));
+    let label = row.firstElementChild;
+    if (!label || label.tagName !== 'SPAN') {
+      label = document.createElement('span');
+      label.textContent = '대화 검색';
+      row.replaceChildren(label);
+    }
+    const labelClass = nativeLabel ? nativeLabel.className : 'min-w-0 truncate body2 font-medium text-gray-200';
+    if (label.className !== labelClass) label.className = labelClass;
     if (anchor.nextElementSibling !== row) anchor.after(row);
   }
 
