@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Studio · 제타 스튜디오 (Beta)
 // @namespace    zeta-studio-beta
-// @version      2.0.0-beta.2
+// @version      2.0.0-beta.3
 // @description  단일 설치 · 선택형 모듈 · 버전 캐시 · 업데이트 관리 (기존 개별 스크립트와 중복 실행 금지)
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -27,7 +27,7 @@ if(FRAME ? TOP||!HOSTS.includes(new URLSearchParams(location.hash.slice(1)).get(
 const lock='data-zeta-studio-beta';
 if(document.documentElement.hasAttribute(lock))return;
 document.documentElement.setAttribute(lock,'');
-const ROOT="https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/", FALLBACK={"schema":1,"release":"2.0.0-beta.2","modules":[{"id":"theme","name":"테마 · OOC 보관함","path":"zeta-theme-studio.user.js","version":"1.1.41","sha":"1f7052f3818c0dd56514613434f0e1057567c3c4","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"search","name":"대화 검색","path":"zeta-chat-search.user.js","version":"0.3.14","sha":"8ce091c2925bf0fbabced7e01d3aae4673c89fa2","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"mask","name":"캡처 이름 가리기","path":"zeta-capture-user-mask.user.js","version":"0.2.13","sha":"e2425e6f09fc65df7f89ddb60693be54e796f55a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"ooc","name":"캡처 OOC 가리기","path":"zeta-capture-ooc-hide.user.js","version":"0.1.13","sha":"5665b9c20152c58ada870f6a5f58c87ccb7d9c3d","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"export","name":"전체 대화 내보내기","path":"zeta-full-chat-export.user.js","version":"0.3.23","sha":"709a058f3d65c0598dd5a5ff7300d137baefe19a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"fullscreen","name":"전체 화면","path":"zeta-fullscreen.user.js","version":"0.1.28","sha":"4b9c0f424e4a99c285dead5165108e871d24f23e","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"rooms","name":"룸매니저","path":"zeta-room-manager.user.js","version":"0.23.102","sha":"a951e10ff37edf197f171a553abfe51eab5508e9","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32","ios":{"path":"zeta-room-manager-ios.user.js","version":"0.20.104","sha":"92549215767223e8e7ccd26647f02eca7888380b","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"}}]}, PREFIX='zeta-studio:beta:';
+const ROOT="https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/", FALLBACK={"schema":1,"release":"2.0.0-beta.3","modules":[{"id":"theme","name":"테마 · OOC 보관함","path":"zeta-theme-studio.user.js","version":"1.1.41","sha":"1f7052f3818c0dd56514613434f0e1057567c3c4","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"search","name":"대화 검색","path":"zeta-chat-search.user.js","version":"0.3.14","sha":"8ce091c2925bf0fbabced7e01d3aae4673c89fa2","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"mask","name":"캡처 이름 가리기","path":"zeta-capture-user-mask.user.js","version":"0.2.13","sha":"e2425e6f09fc65df7f89ddb60693be54e796f55a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"ooc","name":"캡처 OOC 가리기","path":"zeta-capture-ooc-hide.user.js","version":"0.1.13","sha":"5665b9c20152c58ada870f6a5f58c87ccb7d9c3d","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"export","name":"전체 대화 내보내기","path":"zeta-full-chat-export.user.js","version":"0.3.23","sha":"709a058f3d65c0598dd5a5ff7300d137baefe19a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"fullscreen","name":"전체 화면","path":"zeta-fullscreen.user.js","version":"0.1.28","sha":"4b9c0f424e4a99c285dead5165108e871d24f23e","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"rooms","name":"룸매니저","path":"zeta-room-manager.user.js","version":"0.23.102","sha":"a951e10ff37edf197f171a553abfe51eab5508e9","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32","ios":{"path":"zeta-room-manager-ios.user.js","version":"0.20.104","sha":"92549215767223e8e7ccd26647f02eca7888380b","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"}}]}, PREFIX='zeta-studio:beta:';
 const known=Object.fromEntries(FALLBACK.modules.map(m=>[m.id,m]));
 const errors={}, active={}, running=new Set();
 const isIOS=/iPhone|iPad|iPod/i.test(navigator.userAgent||'')||(/Mac/i.test(navigator.platform||'')&&navigator.maxTouchPoints>1);
@@ -129,14 +129,39 @@ function render(){
 function open(){render();$('panel').hidden=false;}
 $('open').onclick=open;$('close').onclick=()=>{$('panel').hidden=true;};$('auto').onchange=()=>{cfg.auto=$('auto').checked;void save();};$('interval').onchange=()=>{cfg.interval=Number($('interval').value);void save();};$('reload').onclick=()=>location.reload();
 $('check').onclick=async()=>{const b=$('check');b.disabled=true;try{await refresh(true);render();}finally{b.disabled=false;}};
+const STUDIO_MENU_ID='zeta-studio-menu';
+const cleanMenuText=el=>String(el?.textContent||'').replace(/\s+/g,' ').trim();
+function findStudioMenu(){
+ const nativeGroup=document.querySelector('[data-testid="scene-menu-scene"]');
+ const sidebar=nativeGroup||document.querySelector('[data-sentry-component="ChatSidebar"],[role="dialog"][aria-label="Chat menu"]');
+ if(!sidebar)return null;
+ const buttons=Array.from(sidebar.querySelectorAll('button')).filter(b=>b.id!==STUDIO_MENU_ID&&!b.id.startsWith('zeta-'));
+ const anchor=buttons.find(b=>cleanMenuText(b)==='대화 캡처')||buttons.find(b=>cleanMenuText(b)==='대화 삭제')||buttons.find(b=>cleanMenuText(b)==='책갈피 목록');
+ if(!anchor)return null;
+ const last=buttons.filter(b=>/^(상태창|선택지)(?:\s|$)/.test(cleanMenuText(b))).pop();
+ // v2: append to the last regular group, before the native leave-room footer.
+ const group=nativeGroup||last?.parentElement||anchor.parentElement;
+ return group?{group,anchor}:null;
+}
 function attach(){
  const theme=document.getElementById('zeta-theme-studio')?.shadowRoot;
- const head=theme?.querySelector('.head');
- const visible=!!theme&&!theme.getElementById('panel')?.hidden;
- if(head&&!head.querySelector('#zeta-studio-modules')){const b=document.createElement('button');b.id='zeta-studio-modules';b.type='button';b.textContent='모듈';b.onclick=open;head.insertBefore(b,head.querySelector('#close'));}
- // Keep a standalone control available outside rooms, but avoid a second
- // floating button when the theme settings are available inside chat.
- $('open').hidden=!!head&&(/^\/[^/]+\/rooms\/[^/]+\/?$/.test(location.pathname)||visible);
+ theme?.getElementById('zeta-studio-modules')?.remove();
+ const inRoom=/^\/[^/]+\/rooms\/[^/]+\/?$/.test(location.pathname);
+ $('open').hidden=inRoom;
+ const menu=inRoom?findStudioMenu():null;
+ let row=document.getElementById(STUDIO_MENU_ID);
+ if(!menu){row?.remove();return;}
+ if(!row){
+  row=document.createElement('button');row.id=STUDIO_MENU_ID;row.type='button';
+  const label=document.createElement('span');label.textContent='제타 스튜디오';row.appendChild(label);
+  row.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();open();},true);
+ }
+ const cls=String(menu.anchor.className||'').split(/\s+/).filter(k=>k&&!['kt-sidebar-danger','zcs-menu-row','zrm-chat-rename'].includes(k)).join(' ');
+ if(row.className!==cls)row.className=cls;
+ const nativeLabel=Array.from(menu.anchor.querySelectorAll('span')).find(el=>cleanMenuText(el)===cleanMenuText(menu.anchor));
+ const labelClass=nativeLabel?.className||'min-w-0 truncate body2 font-medium text-gray-200';
+ if(row.firstElementChild.className!==labelClass)row.firstElementChild.className=labelClass;
+ if(row.parentElement!==menu.group||menu.group.lastElementChild!==row)menu.group.appendChild(row);
 }
 attach();let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;attach();});}).observe(document.documentElement,{childList:true,subtree:true});
 })();
