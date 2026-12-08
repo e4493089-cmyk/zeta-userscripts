@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.38
+// @version      1.1.39
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -10939,11 +10939,13 @@ function showRoomAvatar(record){
   if(previous)URL.revokeObjectURL(previous);
  }
  if(!roomAvatarURL){style?.remove();return;}
- const left=':is([data-sentry-component="LeftMessage"],[data-sentry-component="LeftContentView"],.flex:has(> [data-sentry-component="LeftTextContent"]),.flex:has(> .flex-col:has(> .relative .self-start.bg-gray-sub1)))';
+ // Chromium and Safari reject nested :has(). Keep legacy rows and match the v2 left avatar directly.
+ const left=':is([data-sentry-component="LeftMessage"],[data-sentry-component="LeftContentView"],.flex:has(> [data-sentry-component="LeftTextContent"]))';
+ const sceneLeftAvatar='.flex.flex-row.items-start:not(.ml-auto):has(> .flex-col .message-context-menu-trigger.self-start.bg-gray-sub1) > button.shrink-0 > img.rounded-full';
  const av=':is([data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button:has(>img.rounded-full),.shrink-0:has(>img.rounded-full))';
  const root='html.zts-enabled.zts-enabled.zts-enabled '+chat+' ';
  const excluded=':not('+B+' *):not([data-sentry-component="RightProfile"] *):not([data-sentry-component="RightTextContent"] *)';
- const selectors=[root+'[data-sentry-component="LeftProfile"] img',root+'img[data-sentry-component="LeftProfile"]',root+left+' '+av+' img',root+left+' img[data-testid="message-avatar"]',root+left+' > img.rounded-full'].map(q=>q+excluded);
+ const selectors=[root+'[data-sentry-component="LeftProfile"] img',root+'img[data-sentry-component="LeftProfile"]',root+left+' '+av+' img',root+left+' img[data-testid="message-avatar"]',root+left+' > img.rounded-full',root+sceneLeftAvatar].map(q=>q+excluded);
  if(!style){style=document.createElement('style');style.id=ROOM_AVATAR_STYLE;document.documentElement.append(style);}
  style.textContent=selectors.join(',')+'{content:url("'+roomAvatarURL+'")!important;object-fit:cover!important;object-position:center!important;}';
 }
