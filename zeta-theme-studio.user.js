@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.37
+// @version      1.1.38
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -1911,6 +1911,12 @@
     html.${ACTIVE} .kt-theme-dialog-layer {
       background: rgba(43,57,66,.34) !important;
       backdrop-filter: blur(8px) !important;
+    }
+
+    /* Popup.tsx의 전체 화면 backdrop은 카드의 너비/패딩 규칙에서 분리한다. */
+    html.${ACTIVE} .kt-theme-delete-popup-backdrop {
+      background: rgba(43,57,66,.34) !important;
+      backdrop-filter: blur(4px) !important;
     }
 
     html.${ACTIVE} .kt-theme-dialog {
@@ -10112,6 +10118,7 @@
       'kt-delete-mode-button',
       'kt-delete-mode-button-row',
       'kt-theme-dialog-layer',
+      'kt-theme-delete-popup-backdrop',
       'kt-theme-dialog',
       'kt-dialog-confirm',
       'kt-dialog-cancel',
@@ -10421,14 +10428,30 @@
       if (!dialog) return;
 
       let panel = dialog;
-      let p = dialog.parentElement;
-      while (p && p !== layer && p !== document.body) {
-        const cls = String(p.className || '');
-        const txt = normalizeText(p.textContent);
-        if (txt && isTargetDialog(txt) && (cls.includes('rounded') || cls.includes('shadow') || cls.includes('bg-') || p.querySelectorAll('button').length >= 2)) {
-          panel = p;
+      // v2 host Popup: fixed/inset-0 is the backdrop, not the centered card.
+      // Limit this branch to chat deletion confirmations; other dialogs retain their existing path.
+      const popup = isChatDeleteConfirm(layerText)
+        ? dialog.closest('[data-sentry-component="Popup"][data-sentry-source-file="Popup.tsx"]')
+        : null;
+      const popupCard = popup && Array.from(popup.children).find(el =>
+        isChatDeleteConfirm(normalizeText(el.textContent)) &&
+        el.querySelector('h1,h2,h3,h4,h5,[role="heading"]') &&
+        el.querySelectorAll('button').length >= 2
+      );
+      if (popupCard) {
+        popup.classList.remove('kt-theme-dialog');
+        popup.classList.add('kt-theme-delete-popup-backdrop');
+        panel = popupCard;
+      } else {
+        let p = dialog.parentElement;
+        while (p && p !== layer && p !== document.body) {
+          const cls = String(p.className || '');
+          const txt = normalizeText(p.textContent);
+          if (txt && isTargetDialog(txt) && (cls.includes('rounded') || cls.includes('shadow') || cls.includes('bg-') || p.querySelectorAll('button').length >= 2)) {
+            panel = p;
+          }
+          p = p.parentElement;
         }
-        p = p.parentElement;
       }
 
       panel.classList.add('kt-theme-dialog');
