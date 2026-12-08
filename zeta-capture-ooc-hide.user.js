@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture OOC Hide
 // @namespace    zeta-capture-ooc-hide
-// @version      0.1.13
+// @version      0.1.14
 // @description  Zeta 캡처 미리보기에서 내 말풍선과 내레이터의 OOC: 구문을 인식해 골라 제거합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -13,6 +13,9 @@
 
 (() => {
   'use strict';
+  const lifecycle = typeof studioLifecycle === 'object' && studioLifecycle;
+  const life = new AbortController();
+  let stopped = false;
   const inChatFrame = location.origin === 'https://frame.pingpong.ai';
   if (inChatFrame && (new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io' || (document.referrer && new URL(document.referrer).origin !== 'https://zeta-ai.io'))) return;
 
@@ -26,6 +29,7 @@
   const COMPACT_CLASS = 'zeta-ooc-compacted';
   const NARRATOR_WHOLE = 'zeta-ooc-narrator-whole';
 
+  let observer = null;
   let previewRoot = null;
   let editing = false;
   let scheduled = false;
@@ -593,6 +597,7 @@
 
   function reconcile() {
     scheduled = false;
+    if (stopped) return;
     if (applying) return;
     const current = getPreview();
 
@@ -617,7 +622,7 @@
   }
 
   function schedule() {
-    if (scheduled) return;
+    if (stopped || scheduled) return;
     scheduled = true;
     requestAnimationFrame(reconcile);
   }
@@ -651,10 +656,10 @@
 
   function start() {
     installStyle();
-    document.addEventListener('click', onCandidateClick, true);
+    document.addEventListener('click', onCandidateClick, {capture:true,signal:life.signal});
     reconcile();
 
-    const observer = new MutationObserver(records => {
+    observer = new MutationObserver(records => {
       if (mutationTouchesPreview(records)) schedule();
     });
     // 캡처 미리보기가 닫혀 있을 때는 일반 채팅 DOM 변화는 무시한다.
@@ -663,14 +668,21 @@
       subtree: true
     });
 
-    window.addEventListener('pageshow', schedule, true);
+    window.addEventListener('pageshow', schedule, {capture:true,signal:life.signal});
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) schedule();
-    }, true);
+    }, {capture:true,signal:life.signal});
   }
 
+  if (lifecycle) lifecycle.onStop(() => {
+    stopped = true;
+    life.abort();
+    observer?.disconnect();
+    endPreview();
+    document.getElementById(STYLE_ID)?.remove();
+  });
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
+    document.addEventListener('DOMContentLoaded', start, { once: true, signal:life.signal });
   } else {
     start();
   }
