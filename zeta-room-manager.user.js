@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Room Manager (Android/PC)
 // @namespace    zeta-room-manager
-// @version      0.23.102
+// @version      0.23.103
 // @description  Android/PC용. 별명과 플롯명·캐릭터명·제작자명 검색, 화면/네이티브 로드 데이터 기반 수동 전체 수집.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -15,7 +15,7 @@
   'use strict';
   if (window.top !== window.self) return;
 
-  const SCRIPT_VERSION = '0.23.102';
+  const SCRIPT_VERSION = '0.23.103';
   window.__zrmRoomManagerVersion = SCRIPT_VERSION;
 
   const STORAGE_KEY = 'zeta-room-manager:v1';
@@ -4588,7 +4588,7 @@
     const alias = aliasFor(key, entry.alias);
     rememberLegacyAlias(key, alias);
 
-    // 헤더는 제타가 그린 원래 이름 그대로 둔다. 별명은 메뉴에서만 보여 준다.
+    // 헤더는 제타가 그린 원래 이름 그대로 둔다. 별명은 룸매니저 목록에서 관리한다.
     // 이전 버전이 씌워 둔 별명이 남아 있으면 원래 이름으로 되돌린다.
     const title = document.querySelector('[data-testid="chat-header-profile"] span');
     if (title && title.dataset.zrmOriginal) {
@@ -4598,49 +4598,8 @@
       if (normalizeText(title.textContent) !== original) title.textContent = original;
     }
 
-    // 메뉴가 닫혀 있으면 끼워 넣을 곳도 없다.
-    const anchor = chatMenuAnchor();
-    if (!anchor) {
-      document.getElementById(CHAT_RENAME_ID)?.remove();
-      return;
-    }
-
-    let row = document.getElementById(CHAT_RENAME_ID);
-    if (!row) {
-      row = document.createElement('button');
-      row.id = CHAT_RENAME_ID;
-      row.type = 'button';
-      row.innerHTML =
-        '<span class="flex-1 text-left body14 font-medium text-gray-200">별명</span>' +
-        '<span class="zrm-chat-rename-value w-20 overflow-hidden text-right body14 text-ellipsis text-white/50"></span>';
-    }
-
-    // 제타가 메뉴 항목에 쓰는 모양을 그대로 따른다.
-    row.className = anchor.className.replace(/\btext-left\b/, '').trim() + ' zrm-chat-rename';
-    row.querySelector('.zrm-chat-rename-value').textContent = alias || '없음';
-
-    if (row.dataset.zrmBoundVersion !== SCRIPT_VERSION) {
-      row.dataset.zrmBoundVersion = SCRIPT_VERSION;
-      row.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopPropagation();
-        const id = currentRoomId();
-        if (!id) return;
-        const entryKey = keyOf('room', id);
-        const saved = peekEntry(entryKey) || {};
-        const heading = document.querySelector('[data-testid="chat-header-profile"] span');
-        openRenameModal({
-          key: entryKey,
-          type: 'room',
-          id,
-          original: normalizeText(heading && heading.textContent)
-            || normalizeText(saved.original)
-            || '이 대화방'
-        });
-      }, true);
-    }
-
-    if (anchor.nextElementSibling !== row) anchor.after(row);
+    // 별명 편집은 룸매니저 목록에서만 제공한다. 기존 메뉴 항목도 정리한다.
+    document.getElementById(CHAT_RENAME_ID)?.remove();
   }
 
   // ── 대화창에서 수집 ──────────────────────────────────────────────────
