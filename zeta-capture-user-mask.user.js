@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.13
+// @version      0.2.14
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -13,6 +13,9 @@
 
 (() => {
   'use strict';
+  const lifecycle = typeof studioLifecycle === 'object' && studioLifecycle;
+  const life = new AbortController();
+  let stopped = false;
   const inChatFrame = location.origin === 'https://frame.pingpong.ai';
   if (inChatFrame && (new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io' || (document.referrer && new URL(document.referrer).origin !== 'https://zeta-ai.io'))) return;
 
@@ -228,6 +231,7 @@
 
   function apply() {
     scheduled = false;
+    if (stopped) return;
     if (applying) return;
 
     installStyle();
@@ -261,6 +265,7 @@
   }
 
   function scheduleApply(root = null) {
+    if (stopped) return;
     if (root instanceof Element) dirtyRoots.add(root);
     else fullScanPending = true;
     if (applying || scheduled) return;
@@ -308,10 +313,10 @@
       subtree: true
     });
 
-    window.addEventListener('pageshow', () => scheduleApply(), true);
+    window.addEventListener('pageshow', () => scheduleApply(), {capture:true,signal:life.signal});
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) scheduleApply();
-    }, true);
+    }, {capture:true,signal:life.signal});
 
     document.addEventListener(
       'click',
@@ -333,12 +338,20 @@
           apply();
         }
       },
-      true
+      {capture:true,signal:life.signal}
     );
   }
 
+  if (lifecycle) lifecycle.onStop(() => {
+    stopped = true;
+    life.abort();
+    observer?.disconnect();
+    restoreMasks();
+    dirtyRoots.clear();
+    document.getElementById(STYLE_ID)?.remove();
+  });
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
+    document.addEventListener('DOMContentLoaded', start, { once: true, signal:life.signal });
   } else {
     start();
   }
