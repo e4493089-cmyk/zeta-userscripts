@@ -1,13 +1,17 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.39
+// @version      1.1.40
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
 // @match        https://frame.pingpong.ai/*
 // @run-at       document-idle
-// @grant        none
+// @inject-into  content
+// @grant        GM.xmlHttpRequest
+// @grant        GM_xmlhttpRequest
+// @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-theme-studio.user.js
+// @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-theme-studio.user.js
 // ==/UserScript==
 
 /* 설치: 기존 카톡/커스텀 테마는 끄고 이 파일만 켜세요.
@@ -10861,7 +10865,9 @@ const isFrame=location.origin===FRAME, TOP=!isFrame && window===top;
 if (!TOP && !isFrame) return;
 if (isFrame && window===top) return;
 const CHANNEL='zeta-theme-studio-v1', STYLE='zts-chat-style';
-const DEFAULT={_custom:[],enabled:true,surfaceColor:'#ffffff',uiText:'#191919',avatarSize:40,avatarRadius:50,avatarBorder:0,avatarColor:'#cbd5e1',avatarShow:true,
+const hasOwn=(obj,key)=>Object.prototype.hasOwnProperty.call(obj,key);
+function makeUUID(){if(typeof crypto.randomUUID==='function')return crypto.randomUUID();const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const h=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
+const DEFAULT={_custom:[],enabled:true,surfaceColor:'#ffffff',uiText:'#191919',avatarSize:32,avatarRadius:50,avatarBorder:0,avatarColor:'#cbd5e1',avatarShow:true,
  userBg:'#fee500',charBg:'#ffffff',userText:'#242424',charText:'#242424',actionColor:'#7b8190',nameColor:'#52606b',
  userAlpha:100,charAlpha:100,userRadius:16,charRadius:16,border:0,borderColor:'#d8dce3',padding:12,
  highlightEnabled:false,highlightColor:'#fff176',highlightAlpha:55,highlightSize:50,fontSize:15,nameSize:12,narratorColor:'#56636d',narratorFont:'default',lineHeight:1.65,letterSpace:0,dialogFont:'default',actionFont:'default',nameFont:'default',
@@ -10884,9 +10890,9 @@ function sanitize(input={}){if(!input||typeof input!=='object'||Array.isArray(in
  else if(typeof d==='number'&&Number.isFinite(v))out[key]=Math.min(spec[2],Math.max(spec[1],v));
  else if(typeof d==='string'&&typeof v==='string'){
   if(d.startsWith('#')&&/^#[\da-f]{6}$/i.test(v))out[key]=v;
-  else if(spec&&typeof spec[1]==='object'&&Object.hasOwn(spec[1],v))out[key]=v;
+  else if(spec&&typeof spec[1]==='object'&&hasOwn(spec[1],v))out[key]=v;
   else if((key.endsWith('Font')||key==='image')&&/^(default|none|asset-[a-z0-9-]{1,80})$/.test(v))out[key]=v;
- }}out._custom=Array.isArray(input._custom)?[...new Set(input._custom.filter(k=>Object.hasOwn(SPECS,k)))]:Object.keys(SPECS).filter(k=>Object.hasOwn(input,k)&&input[k]!==DEFAULT[k]);return out;}
+ }}out._custom=Array.isArray(input._custom)?[...new Set(input._custom.filter(k=>hasOwn(SPECS,k)))]:Object.keys(SPECS).filter(k=>hasOwn(input,k)&&input[k]!==DEFAULT[k]);return out;}
 let config=sanitize(DEFAULT),assets=[],presets=[],shadow,host,saveTimer,frameTimer,activeTab='profile',revision=0;
 let requestedImage='',imageURL='',fontFaces=[],loadedFonts=new Set(),paintQueued=false;
 let activeBackground=null,activeFonts=[],fontLoadTask=Promise.resolve(),fontEpoch=0;
@@ -10917,7 +10923,8 @@ const chat=':is([role="log"][aria-label="Chat messages"],[data-sentry-component=
 const U=':is([data-sentry-component="RightTextContent"] [data-sentry-component="ChatBubbleContainer"],.message-context-menu-trigger.bg-bubble-user,.self-end[class*="rounded-l-xl"])';
 const C=':is([data-sentry-component="LeftTextContent"] [data-sentry-component="ChatBubbleContainer"],.message-context-menu-trigger.self-start.bg-gray-sub1,.self-start.bg-white)';
 const B=`:is(${U},${C})`;
-const AV=':is([data-sentry-component="LeftProfile"],[data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button:has(>img.rounded-full),.shrink-0:has(>img.rounded-full))';
+const AV=':is([data-sentry-component="LeftProfile"],[data-sentry-component="RightProfile"],[data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button:has(>img.rounded-full),.shrink-0:has(>img.rounded-full))';
+const AV_IMG=`:is(${AV} img,img${AV})`;
 
 // Local-only character avatar, one image per chat room, stored separately from theme presets.
 let roomAvatarKey=null,roomAvatarRecord=null,renderedRoomAvatar=null,roomAvatarURL='',roomAvatarToken='',roomAvatarLoading=false,roomAvatarRead=0;
@@ -10997,7 +11004,7 @@ function renderRoomAvatar(){
    const url=URL.createObjectURL(file);
    try{await new Promise((resolve,reject)=>{const im=new Image();im.onload=resolve;im.onerror=()=>reject(Error('이미지를 읽지 못했어요.'));im.src=url;});}finally{URL.revokeObjectURL(url);}
    if(currentRoomAvatarKey()!==key)throw Error('대화방이 바뀌었어요. 다시 시도해 주세요.');
-   const record={token:crypto.randomUUID(),name:String(file.name).slice(0,100),blob:file};
+   const record={token:makeUUID(),name:String(file.name).slice(0,100),blob:file};
    await writeRoomAvatar(key,record);
    if(currentRoomAvatarKey()===key){++roomAvatarRead;roomAvatarLoading=false;syncRoomAvatar(record);if(activeTab==='profile')render();}
    status('이 대화방의 상대방 프로필 사진을 변경했어요.');
@@ -11029,13 +11036,17 @@ function css(){
  for(const [sel,key]of [[U,'userText'],[C,'charText']])if(custom(key))emit(`${chat} ${sel} :is(.chat,p,li,span,strong,b,a)`,`color:${c[key]}!important;-webkit-text-fill-color:currentColor!important;`);
  emit(`${chat} ${B} :is(em,i,em *,i *)`,prop('actionColor','color')+(custom('actionColor')?'-webkit-text-fill-color:currentColor!important;':'')+(custom('actionFont')?`font-family:${family(c.actionFont)}!important;`:''));
  const columns=':is([data-sentry-component="LeftTextContent"],[data-sentry-component="RightTextContent"],.flex-col:has(> .relative .message-context-menu-trigger))';
- const rows=':is([data-sentry-component="LeftMessage"],[data-sentry-component="RightMessage"],[data-sentry-component="LeftContentView"],[data-sentry-component="RightContentView"],[data-message-id],.flex:has(> '+columns+'))';
+ const rows=':is([data-sentry-component="LeftMessage"],[data-sentry-component="RightMessage"],[data-sentry-component="LeftContentView"],[data-sentry-component="RightContentView"],[data-message-id],.flex:has(> [data-sentry-component="LeftTextContent"]),.flex:has(> [data-sentry-component="RightTextContent"]),.flex:has(> .flex-col > .relative .message-context-menu-trigger))';
  emit(`${chat} ${columns} .caption1:not(${B} *)`,prop('nameSize','font-size','px')+prop('nameColor','color')+(custom('nameFont')?`font-family:${family(c.nameFont)}!important;`:''));
  emit(`${chat} ${columns}`,custom('bubbleWidth')?`width:${c.bubbleWidth}%!important;max-width:${c.bubbleWidth}%!important;min-width:0!important;flex-basis:auto!important;`: '');
  emit(`${chat} ${columns} > .relative, ${chat} ${B}`,custom('bubbleWidth')?'max-width:100%!important;min-width:0!important;box-sizing:border-box!important;':'');
  emit(`${chat} ${rows}`,prop('messageGap','margin-bottom','px')+prop('avatarGap','column-gap','px'));
- emit(`${chat} ${AV}`,prop('avatarSize','width','px')+prop('avatarSize','height','px')+prop('avatarSize','min-width','px')+prop('avatarRadius','border-radius','%')+(custom('avatarBorder')||custom('avatarColor')?`border:${c.avatarBorder}px solid ${c.avatarColor}!important;`:'')+(custom('avatarShow')?`display:${c.avatarShow?'inline-flex':'none'}!important;`:'')+(custom('avatarRadius')?'overflow:hidden!important;':''));
- if(custom('avatarSize')||custom('avatarRadius'))emit(`${chat} ${AV} img`,'width:100%!important;height:100%!important;border-radius:inherit!important;object-fit:cover!important;');
+ // Geometry and clipping are independent: never inherit an unset button radius.
+ const avSize=custom('avatarSize')?`width:${c.avatarSize}px!important;height:${c.avatarSize}px!important;min-width:${c.avatarSize}px!important;max-width:${c.avatarSize}px!important;max-height:${c.avatarSize}px!important;flex:0 0 ${c.avatarSize}px!important;`:'';
+ const avShape=(custom('avatarSize')||custom('avatarRadius')||custom('avatarBorder')||custom('avatarColor'))?`border-radius:${c.avatarRadius}%!important;overflow:hidden!important;`:'';
+ emit(`${chat} ${AV}`,avSize+avShape+(custom('avatarBorder')||custom('avatarColor')?`border:${c.avatarBorder}px solid ${c.avatarColor}!important;box-sizing:border-box!important;`:'')+(custom('avatarShow')?`display:${c.avatarShow?'inline-flex':'none'}!important;`:''));
+ if(avShape)emit(`${chat} ${AV_IMG}`,`border-radius:${c.avatarRadius}%!important;object-fit:cover!important;object-position:center!important;`);
+ if(avSize)emit(`${chat} ${AV} img`,'display:block!important;width:100%!important;height:100%!important;min-width:0!important;max-width:100%!important;max-height:100%!important;aspect-ratio:1!important;');
  const narration=':is([data-sentry-component="NarratorBubble"],:is([role="log"],[data-capture-page]) .message-context-menu-trigger.bg-gray-main)';
  const nSize=prop('fontSize','font-size','px');
  const nColor=custom('narratorColor')?`color:${c.narratorColor}!important;-webkit-text-fill-color:currentColor!important;`:prop('actionColor','color');
@@ -11119,7 +11130,7 @@ function syncFonts(){
  return fontLoadTask;
 }
 function installAssets(){syncBackground();const pending=syncFonts();schedulePaint();return pending;}
-function frameElements(){return [...document.querySelectorAll('iframe')].filter(f=>{try{return new URL(f.src).origin===FRAME&&!f.hidden&&f.getAttribute('aria-hidden')!=='true'&&getComputedStyle(f).display!=='none'&&getComputedStyle(f).visibility!=='hidden'&&f.getClientRects().length>0;}catch{return false;}});}
+function frameElements(includeHidden=false){return [...document.querySelectorAll('iframe')].filter(f=>{try{return new URL(f.src,location.href).origin===FRAME&&(includeHidden||(!f.hidden&&f.getAttribute('aria-hidden')!=='true'&&getComputedStyle(f).display!=='none'&&getComputedStyle(f).visibility!=='hidden'&&f.getClientRects().length>0));}catch{return false;}});}
 const sentAssets=new WeakMap(),sentRoomAvatars=new WeakMap();
 function sendState(target){
  try{const payload={type:CHANNEL,action:'state',config};const previous=sentAssets.get(target);if(!previous||!sameAssetList(previous,assets))payload.assets=assets;target.postMessage(payload,FRAME);if(payload.assets)sentAssets.set(target,assets.slice());}
@@ -11133,12 +11144,12 @@ function sendInitialState(target){sentAssets.delete(target);sendState(target);se
 function changed(){config=sanitize(config);installAssets();save();clearTimeout(frameTimer);frameTimer=setTimeout(()=>frameElements().forEach(f=>sendState(f.contentWindow)),100);}
 const seen=new WeakSet(),frameDocked=new WeakMap();let lastAck=0,frameHasState=false;
 window.addEventListener('message',event=>{const d=event.data;if(!d||d.type!==CHANNEL)return;
- if(TOP&&event.origin===FRAME&&frameElements().some(f=>f.contentWindow===event.source)){
+ if(TOP&&event.origin===FRAME&&frameElements(true).some(f=>f.contentWindow===event.source)){
   if(d.action==='ready'){sendInitialState(event.source);}if(d.action==='ack'){lastAck=Date.now();frameDocked.set(event.source,!!d.docked);connection();dockButton();}if(d.action==='capture'){frameCapture.set(event.source,!!d.active);dockButton();}if(d.action==='open')openPanel();
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='room-avatar'){
   showRoomAvatar(d.roomAvatar);
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='state'){
-  config=sanitize(d.config);if(Object.hasOwn(d,'roomAvatar'))showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';frameHasState=true;installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
+  config=sanitize(d.config);if(hasOwn(d,'roomAvatar'))showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';frameHasState=true;installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
  }});
 function validateAssets(list){if(!Array.isArray(list))return [];let size=0;return list.slice(0,20).filter(a=>{if(!a||!/^asset-[a-z0-9-]{1,80}$/.test(a.id)||!(a.blob instanceof Blob)||!['image','font'].includes(a.kind))return false;size+=a.blob.size;return size<=30*1024*1024&&a.blob.size<=12*1024*1024;}).map(a=>({id:a.id,kind:a.kind,name:String(a.name).slice(0,100),blob:a.blob}));}
 function connection(){if(!shadow)return;const frames=frameElements();shadow.getElementById('connection').textContent=frames.length?(Date.now()-lastAck<20000?'채팅 화면 연결됨':'채팅 연결 대기 · 안 바뀌면 Safari의 기타 웹사이트 권한을 허용하세요.'):'제타 채팅방을 열면 실제 화면에 반영돼요.';}
@@ -11175,7 +11186,7 @@ function dockButton(){
  if(shadow)shadow.getElementById('launcher').hidden=true;
  return !!model;
 }
-if(isFrame){function ready(){dockButton();for(const origin of HOSTS)parent.postMessage({type:CHANNEL,action:'ready'},origin);}ready();window.addEventListener('pageshow',ready);let count=0;const timer=setInterval(()=>{if(frameHasState||++count>8){clearInterval(timer);return;}ready();},1500);let queued=false,lastChat=document.querySelector(chat);new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;const currentChat=document.querySelector(chat);if(currentChat!==lastChat){lastChat=currentChat;if(currentChat)ready();}if(!document.getElementById(STYLE)||renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE)||!document.documentElement.classList.contains('zts-enabled')&&config.enabled)schedulePaint();const before=!!dock?.isConnected;const now=dockButton();if(before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'ack',docked:now},o);});}).observe(document.documentElement,{childList:true,subtree:true});return;}
+if(isFrame){function ready(){dockButton();for(const origin of HOSTS)parent.postMessage({type:CHANNEL,action:'ready'},origin);}ready();window.addEventListener('pageshow',ready);let count=0;const timer=setInterval(()=>{if(frameHasState||++count>20){clearInterval(timer);return;}ready();},1500);let queued=false,lastChat=document.querySelector(chat);new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;const currentChat=document.querySelector(chat);if(currentChat!==lastChat){lastChat=currentChat;if(currentChat)ready();}if(!document.getElementById(STYLE)||renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE)||!document.documentElement.classList.contains('zts-enabled')&&config.enabled)schedulePaint();const before=!!dock?.isConnected;const now=dockButton();if(before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'ack',docked:now},o);});}).observe(document.documentElement,{childList:true,subtree:true});return;}
 try{const saved=await readSaved();if(saved){config=sanitize(saved.config);assets=validateAssets(saved.assets);presets=sanitizePresets(saved.presets);}}catch{ /* Editor remains usable; saving reports the failure. */ }
 function node(tag,text,attributes={}){const el=document.createElement(tag);if(text!==null)el.textContent=text;for(const [k,v]of Object.entries(attributes))el.setAttribute(k,v);return el;}
 function button(text,fn){const b=node('button',text,{type:'button'});b.addEventListener('click',fn);return b;}
@@ -11213,7 +11224,7 @@ function upload(kind){const input=node('input',null,{type:'file',accept:kind==='
  const f=input.files[0];if(!f)return;if(assets.length>=20)throw Error('파일은 최대 20개예요. 사용하지 않는 파일을 삭제하세요.');
  if(f.size>(kind==='font'?12:8)*1024*1024)throw Error(kind==='font'?'폰트는 12MB 이하로 넣어 주세요.':'이미지는 8MB 이하로 넣어 주세요.');
  if(assets.reduce((n,a)=>n+a.blob.size,0)+f.size>30*1024*1024)throw Error('업로드 파일 합계는 30MB까지 저장할 수 있어요.');
- const id='asset-'+crypto.randomUUID();
+ const id='asset-'+makeUUID();
  if(kind==='font'){if(!/\.(ttf|otf|woff2?)$/i.test(f.name))throw Error('지원하지 않는 폰트 형식이에요.');await new FontFace('zts-check',await f.arrayBuffer()).load();}
  else {if(!/^image\/(png|jpeg|webp|gif)$/.test(f.type))throw Error('PNG·JPG·WebP·GIF 이미지를 선택하세요.');const url=URL.createObjectURL(f);try{await new Promise((resolve,reject)=>{const im=new Image();im.onload=resolve;im.onerror=()=>reject(Error('이미지를 읽지 못했어요.'));im.src=url;});}finally{URL.revokeObjectURL(url);}}
  assets.push({id,name:f.name,kind,blob:f});if(kind==='image')config.image=id;else {config.dialogFont=id;if(!config._custom.includes('dialogFont'))config._custom.push('dialogFont');}changed();render();
@@ -11299,7 +11310,7 @@ async function oocImport(records){
   tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(problem||tx.error);tx.onabort=()=>reject(problem||tx.error||Error('불러오기를 완료하지 못했어요.'));
   const req=store.getAll(IDBKeyRange.bound(OOC_PREFIX,OOC_PREFIX+'\uffff'));
   req.onsuccess=()=>{try{
-   result=oocMergePlan(req.result,records,()=>crypto.randomUUID());
+   result=oocMergePlan(req.result,records,()=>makeUUID());
    for(const a of result.added)store.add(a,OOC_PREFIX+a.id);
   }catch(e){problem=e;tx.abort();}};
  });
@@ -11334,7 +11345,7 @@ function oocArchive(){
   title.addEventListener('input',()=>draft.title=title.value);mine.addEventListener('input',()=>draft.mine=mine.value);reply.addEventListener('input',()=>draft.reply=reply.value);
   form.append(node('label','제목',{for:'ooc-title'}),title,node('label','내 OOC',{for:'ooc-mine'}),mine,node('label','캐릭터 응답',{for:'ooc-reply'}),reply);
   const actions=node('div',null,{class:'ooc-actions'}),cancel=button('취소',()=>{oocEditing=null;render();});
-  const saveEntry=button('저장',run(async()=>{const name=title.value.trim();if(!name)throw Error('제목을 입력해 주세요.');if(!mine.value.trim()&&!reply.value.trim())throw Error('저장할 OOC 내용을 입력해 주세요.');const now=Date.now(),entry={id:draft.id||crypto.randomUUID(),title:name,mine:mine.value,reply:reply.value,created:draft.created||now,updated:now};saveEntry.disabled=cancel.disabled=true;try{await oocWrite(entry);}catch(e){saveEntry.disabled=cancel.disabled=false;throw e;}oocEditing=null;oocOpenId=entry.id;oocQuery='';if(activeTab==='ooc')render();status('OOC를 보관했어요.');}));saveEntry.className='ooc-save';actions.append(cancel,saveEntry);form.append(actions);return;
+  const saveEntry=button('저장',run(async()=>{const name=title.value.trim();if(!name)throw Error('제목을 입력해 주세요.');if(!mine.value.trim()&&!reply.value.trim())throw Error('저장할 OOC 내용을 입력해 주세요.');const now=Date.now(),entry={id:draft.id||makeUUID(),title:name,mine:mine.value,reply:reply.value,created:draft.created||now,updated:now};saveEntry.disabled=cancel.disabled=true;try{await oocWrite(entry);}catch(e){saveEntry.disabled=cancel.disabled=false;throw e;}oocEditing=null;oocOpenId=entry.id;oocQuery='';if(activeTab==='ooc')render();status('OOC를 보관했어요.');}));saveEntry.className='ooc-save';actions.append(cancel,saveEntry);form.append(actions);return;
  }
  const search=node('input',null,{type:'text',placeholder:'제목 또는 내용 검색','aria-label':'OOC 검색'});search.value=oocQuery;root.append(search);
  const exportBar=node('div',null,{class:'ooc-export-bar'}),format=node('select',null,{'aria-label':'OOC 내보내기 형식'});
