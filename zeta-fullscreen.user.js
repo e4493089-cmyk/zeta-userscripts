@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Fullscreen
 // @namespace    zeta-fullscreen
-// @version      0.1.28
+// @version      0.1.29
 // @description  스냅샷 버튼이 있으면 바로 위에, 없으면 실제 액션 버튼 자리와 같은 채팅 영역 왼쪽 아래에 전체화면 버튼을 표시합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v1/index.html
@@ -13,6 +13,9 @@
 
 (() => {
   'use strict';
+  const lifecycle = typeof studioLifecycle === 'object' && studioLifecycle;
+  const life = new AbortController();
+  let stopped = false;
   const inChatFrame = location.origin === 'https://frame.pingpong.ai';
   if (inChatFrame && (new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io' || (document.referrer && new URL(document.referrer).origin !== 'https://zeta-ai.io'))) return;
 
@@ -207,6 +210,7 @@
   }
 
   function setupWhenReady(attempt = 0) {
+    if (stopped) return;
     clearTimeout(retryTimer);
     if (!isChatRoom()) return;
 
@@ -221,6 +225,7 @@
   }
 
   function syncRoute() {
+    if (stopped) return;
     clearTimeout(retryTimer);
     anchorObserver?.disconnect();
     anchorObserver = null;
@@ -249,9 +254,27 @@
     };
   }
 
-  hookHistory('pushState');
-  hookHistory('replaceState');
-  window.addEventListener('popstate', syncRoute);
+  let routeTimer;
+  if (lifecycle) {
+    // Avoid stacking native history wrappers when this module is toggled.
+    let last = location.href;
+    routeTimer = setInterval(() => {
+      if (last !== location.href) { last = location.href; syncRoute(); }
+    }, 500);
+    lifecycle.onStop(() => {
+      stopped = true;
+      life.abort();
+      clearInterval(routeTimer);
+      clearTimeout(retryTimer);
+      anchorObserver?.disconnect();
+      editObserver?.disconnect();
+      document.getElementById(BUTTON_ID)?.remove();
+    });
+  } else {
+    hookHistory('pushState');
+    hookHistory('replaceState');
+  }
+  window.addEventListener('popstate', syncRoute, {signal:life.signal});
 
   if (isChatRoom()) {
     watchEditState();
