@@ -1,0 +1,120 @@
+// ==UserScript==
+// @name         ZETA Studio · 제타 스튜디오 (Beta)
+// @namespace    zeta-studio-beta
+// @version      2.0.0-beta.1
+// @description  단일 설치 · 선택형 모듈 · 버전 캐시 · 업데이트 관리 (기존 개별 스크립트와 중복 실행 금지)
+// @match        https://zeta-ai.io/*
+// @match        https://www.zeta-ai.io/*
+// @match        https://frame.pingpong.ai/*
+// @run-at       document-idle
+// @inject-into  content
+// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM.getValue
+// @grant        GM.setValue
+// @connect      raw.githubusercontent.com
+// @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-studio.user.js
+// @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-studio.user.js
+// ==/UserScript==
+(async function(){
+'use strict';
+const TOP=window===top, FRAME=location.origin==='https://frame.pingpong.ai';
+const HOSTS=['https://zeta-ai.io','https://www.zeta-ai.io'];
+if(FRAME ? TOP||!HOSTS.includes(new URLSearchParams(location.hash.slice(1)).get('host')) : !TOP||!HOSTS.includes(location.origin))return;
+const lock='data-zeta-studio-beta';
+if(document.documentElement.hasAttribute(lock))return;
+document.documentElement.setAttribute(lock,'');
+const ROOT="https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/", FALLBACK={"schema":1,"release":"2.0.0-beta.1","modules":[{"id":"theme","name":"테마 · OOC 보관함","path":"zeta-theme-studio.user.js","version":"1.1.41","sha":"1f7052f3818c0dd56514613434f0e1057567c3c4","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"search","name":"대화 검색","path":"zeta-chat-search.user.js","version":"0.3.14","sha":"8ce091c2925bf0fbabced7e01d3aae4673c89fa2","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"mask","name":"캡처 이름 가리기","path":"zeta-capture-user-mask.user.js","version":"0.2.13","sha":"e2425e6f09fc65df7f89ddb60693be54e796f55a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"ooc","name":"캡처 OOC 가리기","path":"zeta-capture-ooc-hide.user.js","version":"0.1.13","sha":"5665b9c20152c58ada870f6a5f58c87ccb7d9c3d","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"export","name":"전체 대화 내보내기","path":"zeta-full-chat-export.user.js","version":"0.3.23","sha":"709a058f3d65c0598dd5a5ff7300d137baefe19a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"fullscreen","name":"전체 화면","path":"zeta-fullscreen.user.js","version":"0.1.28","sha":"4b9c0f424e4a99c285dead5165108e871d24f23e","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"}]}, PREFIX='zeta-studio:beta:';
+const known=Object.fromEntries(FALLBACK.modules.map(m=>[m.id,m]));
+const errors={}, active={}, running=new Set();
+const get=async(k,d)=>typeof GM_getValue==='function'?await GM_getValue(PREFIX+k,d):await GM.getValue(PREFIX+k,d);
+const put=async(k,v)=>typeof GM_setValue==='function'?await GM_setValue(PREFIX+k,v):await GM.setValue(PREFIX+k,v);
+async function fetchText(url){
+ const options={method:'GET',url,responseType:'text',timeout:20000};
+ const api=typeof GM_xmlhttpRequest==='function'?GM_xmlhttpRequest:typeof GM!=='undefined'&&typeof GM.xmlHttpRequest==='function'?x=>GM.xmlHttpRequest(x):null;
+ if(!api){const r=await fetch(url,{cache:'no-store',credentials:'omit'});if(!r.ok)throw Error('HTTP '+r.status);return r.text();}
+ return new Promise((resolve,reject)=>{
+  let done=false;const finish=(fn,x)=>{if(done)return;done=true;clearTimeout(timer);fn(x);};
+  const receive=r=>{const s=r?.responseText||r?.response;if(Number(r?.status)>=200&&Number(r?.status)<300&&typeof s==='string')finish(resolve,s);else finish(reject,Error('HTTP '+r?.status));};
+  const timer=setTimeout(()=>finish(reject,Error('요청 시간 초과')),25000);
+  try{const p=api({...options,onload:receive,onerror:()=>finish(reject,Error('네트워크 오류')),ontimeout:()=>finish(reject,Error('시간 초과'))});if(p&&typeof p.then==='function')p.then(receive,e=>finish(reject,e));}catch(e){finish(reject,e);}
+ });
+}
+function validateManifest(x){
+ if(x?.schema!==1||typeof x.release!=='string'||!Array.isArray(x.modules)||x.modules.length!==FALLBACK.modules.length)throw Error('매니페스트 형식 오류');
+ const seen=new Set();
+ for(const a of x.modules){if(!known[a.id]||seen.has(a.id)||a.path!==known[a.id].path||typeof a.version!=='string'||!/^\d+\.\d+\.\d+(?:[-.][\w.-]+)?$/.test(a.version)||!(/^[0-9a-f]{40}$/.test(a.commit)&&/^[0-9a-f]{40}$/.test(a.sha)))throw Error('허용되지 않은 모듈');seen.add(a.id);}
+ return x;
+}
+async function gitHash(source){
+ const bytes=new TextEncoder().encode(source),head=new TextEncoder().encode('blob '+bytes.length+'\0'),all=new Uint8Array(head.length+bytes.length);
+ all.set(head);all.set(bytes,head.length);
+ const h=await crypto.subtle.digest('SHA-1',all);
+ return Array.from(new Uint8Array(h),x=>x.toString(16).padStart(2,'0')).join('');
+}
+async function compile(m,source){
+ if(typeof source!=='string'||source.length>2000000||await gitHash(source)!==m.sha)throw Error('코드 무결성 검사 실패');
+ if(!source.includes('// @version')||!source.includes(m.version))throw Error('버전 검사 실패');
+ if(m.id==='theme')source=source.replace('<small>제타 테마 스튜디오</small>','<small>제타 스튜디오 · Beta</small>');
+ return new Function(source+'\n//# sourceURL='+ROOT+m.commit+'/'+m.path);
+}
+let cfg={enabled:{theme:true},auto:true,interval:3600000};
+try{const s=await get('config',null);if(s&&typeof s==='object'){cfg={enabled:{...s.enabled,theme:true},auto:s.auto!==false,interval:[3600000,86400000].includes(s.interval)?s.interval:3600000};}}catch(e){errors.storage=String(e);}
+let manifest=FALLBACK;
+async function refresh(force=false){
+ let saved;try{saved=await get('manifest',null);if(saved?.data)manifest=validateManifest(saved.data);}catch(e){errors.manifest=String(e);}
+ if(!force&&(!cfg.auto||saved&&Date.now()-saved.at<cfg.interval))return manifest;
+ try{
+  const next=validateManifest(JSON.parse(await fetchText(ROOT+'main/studio/manifest.json?t='+Date.now())));
+  await put('manifest',{at:Date.now(),data:next});manifest=next;delete errors.manifest;
+ }catch(e){errors.manifest=String(e);}
+ return manifest;
+}
+async function load(m){
+ let cache=null,fn=null,selected=m,source=null;
+ try{cache=await get('code:'+m.id,null);}catch(e){errors[m.id]=String(e);}
+ try{
+  if(cache?.current?.meta?.sha===m.sha){source=cache.current.source;fn=await compile(m,source);}
+  else {source=await fetchText(ROOT+m.commit+'/'+m.path);fn=await compile(m,source);}
+ }catch(e){
+  errors[m.id]='업데이트 실패: '+String(e);
+  for(const old of [cache?.current,cache?.previous]){if(!old||old.meta?.id!==m.id||old.meta?.path!==m.path)continue;try{fn=await compile(old.meta,old.source);selected=old.meta;source=old.source;break;}catch(_){}}
+ }
+ if(!fn)return;
+ if(m.id==='theme'&&(document.getElementById('zeta-theme-studio')||document.documentElement.hasAttribute('data-zts-theme-runtime'))){errors[m.id]='기존 테마 스튜디오가 실행 중입니다. 개별 스크립트를 꺼 주세요.';return;}
+ try{fn();running.add(m.id);active[m.id]=selected.version;}
+ catch(e){errors[m.id]='실행 실패: '+String(e);return;}
+ if(selected.sha===m.sha&&cache?.current?.meta?.sha!==m.sha){
+  try{await put('code:'+m.id,{current:{meta:m,source},previous:cache?.current||null});}catch(e){errors[m.id]='캐시 저장 실패: '+String(e);}
+ }
+}
+await refresh();
+for(const m of manifest.modules)if(cfg.enabled[m.id])await load(m);
+if(!TOP)return;
+const panelHost=document.createElement('div');panelHost.id='zeta-studio-beta-controls';panelHost.style.cssText='all:initial!important;position:fixed!important;z-index:2147483647!important;right:12px!important;bottom:12px!important;';
+const sh=panelHost.attachShadow({mode:'open'});document.documentElement.append(panelHost);
+sh.innerHTML='<style>:host{font:13px/1.5 system-ui,sans-serif;color:#30343a}*{box-sizing:border-box}button,select{font:inherit;border:0;border-radius:8px;padding:8px;background:#f0f1f3;color:#30343a;cursor:pointer}#panel{position:fixed;right:12px;bottom:12px;width:min(370px,calc(100vw - 24px));max-height:75vh;overflow:auto;background:#fff;border:1px solid #e2e4e7;border-radius:14px;box-shadow:0 12px 32px #0002;padding:14px}#panel[hidden],button[hidden]{display:none}header,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}.row{padding:10px 0;border-bottom:1px solid #eee}small{display:block;color:#81858b;font-size:11px;overflow-wrap:anywhere}h3{font-size:14px;margin:0}#status{padding:8px 0}</style><button id="open">제타 스튜디오</button><section id="panel" hidden><header><h3>제타 스튜디오 · 모듈</h3><button id="close">×</button></header><small>Beta · 개별 스크립트는 끄고 사용하세요. 기능 설정은 새로고침 후 적용됩니다.</small><div id="modules"></div><div class="row"><label for="auto">자동 업데이트</label><input type="checkbox" id="auto"></div><div class="row"><label for="interval">확인 주기</label><select id="interval"><option value="3600000">1시간</option><option value="86400000">하루</option></select></div><div class="row"><button id="check">업데이트 확인</button><button id="reload">새로고침</button></div><small id="status"></small></section>';
+const $=id=>sh.getElementById(id), say=t=>$('status').textContent=t;
+const save=async()=>{try{await put('config',cfg);say('설정 저장됨 · 새로고침 후 적용');}catch(e){say('저장 실패: '+e);}};
+function render(){
+ const container=$('modules');container.replaceChildren();
+ for(const m of manifest.modules){const r=document.createElement('div');r.className='row';const label=document.createElement('div'),title=document.createElement('div'),meta=document.createElement('small'),check=document.createElement('input');title.textContent=known[m.id].name;meta.textContent='배포 '+m.version+(active[m.id]?' · 실행 요청 '+active[m.id]:'')+(errors[m.id]?' · '+errors[m.id]:'');label.append(title,meta);check.type='checkbox';check.checked=!!cfg.enabled[m.id];check.disabled=m.id==='theme';check.setAttribute('aria-label',known[m.id].name);check.onchange=()=>{cfg.enabled[m.id]=check.checked;void save();};r.append(label,check);container.append(r);}
+ $('auto').checked=cfg.auto;$('interval').value=String(cfg.interval);
+ say(errors.manifest||errors.storage||('배포 '+manifest.release+' · 변경 적용은 새로고침'));
+}
+function open(){render();$('panel').hidden=false;}
+$('open').onclick=open;$('close').onclick=()=>{$('panel').hidden=true;};$('auto').onchange=()=>{cfg.auto=$('auto').checked;void save();};$('interval').onchange=()=>{cfg.interval=Number($('interval').value);void save();};$('reload').onclick=()=>location.reload();
+$('check').onclick=async()=>{const b=$('check');b.disabled=true;try{await refresh(true);render();}finally{b.disabled=false;}};
+function attach(){
+ const theme=document.getElementById('zeta-theme-studio')?.shadowRoot;
+ const head=theme?.querySelector('.head');
+ const visible=!!theme&&!theme.getElementById('panel')?.hidden;
+ if(head&&!head.querySelector('#zeta-studio-modules')){const b=document.createElement('button');b.id='zeta-studio-modules';b.type='button';b.textContent='모듈';b.onclick=open;head.insertBefore(b,head.querySelector('#close'));}
+ // Keep a standalone control available outside rooms, but avoid a second
+ // floating button when the theme settings are available inside chat.
+ $('open').hidden=!!head&&(/^\/[^/]+\/rooms\/[^/]+\/?$/.test(location.pathname)||visible);
+}
+attach();let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;attach();});}).observe(document.documentElement,{childList:true,subtree:true});
+})();
