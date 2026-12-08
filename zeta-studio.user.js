@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Studio · 제타 스튜디오 (Beta)
 // @namespace    zeta-studio-beta
-// @version      2.0.0-beta.1
+// @version      2.0.0-beta.2
 // @description  단일 설치 · 선택형 모듈 · 버전 캐시 · 업데이트 관리 (기존 개별 스크립트와 중복 실행 금지)
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -14,6 +14,7 @@
 // @grant        GM_setValue
 // @grant        GM.getValue
 // @grant        GM.setValue
+// @grant        unsafeWindow
 // @connect      raw.githubusercontent.com
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-studio.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-studio.user.js
@@ -26,9 +27,12 @@ if(FRAME ? TOP||!HOSTS.includes(new URLSearchParams(location.hash.slice(1)).get(
 const lock='data-zeta-studio-beta';
 if(document.documentElement.hasAttribute(lock))return;
 document.documentElement.setAttribute(lock,'');
-const ROOT="https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/", FALLBACK={"schema":1,"release":"2.0.0-beta.1","modules":[{"id":"theme","name":"테마 · OOC 보관함","path":"zeta-theme-studio.user.js","version":"1.1.41","sha":"1f7052f3818c0dd56514613434f0e1057567c3c4","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"search","name":"대화 검색","path":"zeta-chat-search.user.js","version":"0.3.14","sha":"8ce091c2925bf0fbabced7e01d3aae4673c89fa2","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"mask","name":"캡처 이름 가리기","path":"zeta-capture-user-mask.user.js","version":"0.2.13","sha":"e2425e6f09fc65df7f89ddb60693be54e796f55a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"ooc","name":"캡처 OOC 가리기","path":"zeta-capture-ooc-hide.user.js","version":"0.1.13","sha":"5665b9c20152c58ada870f6a5f58c87ccb7d9c3d","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"export","name":"전체 대화 내보내기","path":"zeta-full-chat-export.user.js","version":"0.3.23","sha":"709a058f3d65c0598dd5a5ff7300d137baefe19a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"fullscreen","name":"전체 화면","path":"zeta-fullscreen.user.js","version":"0.1.28","sha":"4b9c0f424e4a99c285dead5165108e871d24f23e","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"}]}, PREFIX='zeta-studio:beta:';
+const ROOT="https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/", FALLBACK={"schema":1,"release":"2.0.0-beta.2","modules":[{"id":"theme","name":"테마 · OOC 보관함","path":"zeta-theme-studio.user.js","version":"1.1.41","sha":"1f7052f3818c0dd56514613434f0e1057567c3c4","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"search","name":"대화 검색","path":"zeta-chat-search.user.js","version":"0.3.14","sha":"8ce091c2925bf0fbabced7e01d3aae4673c89fa2","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"mask","name":"캡처 이름 가리기","path":"zeta-capture-user-mask.user.js","version":"0.2.13","sha":"e2425e6f09fc65df7f89ddb60693be54e796f55a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"ooc","name":"캡처 OOC 가리기","path":"zeta-capture-ooc-hide.user.js","version":"0.1.13","sha":"5665b9c20152c58ada870f6a5f58c87ccb7d9c3d","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"export","name":"전체 대화 내보내기","path":"zeta-full-chat-export.user.js","version":"0.3.23","sha":"709a058f3d65c0598dd5a5ff7300d137baefe19a","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"fullscreen","name":"전체 화면","path":"zeta-fullscreen.user.js","version":"0.1.28","sha":"4b9c0f424e4a99c285dead5165108e871d24f23e","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"},{"id":"rooms","name":"룸매니저","path":"zeta-room-manager.user.js","version":"0.23.102","sha":"a951e10ff37edf197f171a553abfe51eab5508e9","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32","ios":{"path":"zeta-room-manager-ios.user.js","version":"0.20.104","sha":"92549215767223e8e7ccd26647f02eca7888380b","commit":"7a540d3ca471c35c352ad66d5254badd7e2fdf32"}}]}, PREFIX='zeta-studio:beta:';
 const known=Object.fromEntries(FALLBACK.modules.map(m=>[m.id,m]));
 const errors={}, active={}, running=new Set();
+const isIOS=/iPhone|iPad|iPod/i.test(navigator.userAgent||'')||(/Mac/i.test(navigator.platform||'')&&navigator.maxTouchPoints>1);
+function deviceModule(m){return m.id==='rooms'&&isIOS?{...m,...m.ios,id:m.id}:m;}
+function cacheKey(m){return 'code:'+m.id+(m.id==='rooms'?(isIOS?':ios':':desktop'):'');}
 const get=async(k,d)=>typeof GM_getValue==='function'?await GM_getValue(PREFIX+k,d):await GM.getValue(PREFIX+k,d);
 const put=async(k,v)=>typeof GM_setValue==='function'?await GM_setValue(PREFIX+k,v):await GM.setValue(PREFIX+k,v);
 async function fetchText(url){
@@ -45,7 +49,8 @@ async function fetchText(url){
 function validateManifest(x){
  if(x?.schema!==1||typeof x.release!=='string'||!Array.isArray(x.modules)||x.modules.length!==FALLBACK.modules.length)throw Error('매니페스트 형식 오류');
  const seen=new Set();
- for(const a of x.modules){if(!known[a.id]||seen.has(a.id)||a.path!==known[a.id].path||typeof a.version!=='string'||!/^\d+\.\d+\.\d+(?:[-.][\w.-]+)?$/.test(a.version)||!(/^[0-9a-f]{40}$/.test(a.commit)&&/^[0-9a-f]{40}$/.test(a.sha)))throw Error('허용되지 않은 모듈');seen.add(a.id);}
+ const valid=(a,path)=>!!a&&a.path===path&&typeof a.version==='string'&&/^\d+\.\d+\.\d+(?:[-.][\w.-]+)?$/.test(a.version)&&/^[0-9a-f]{40}$/.test(a.commit)&&/^[0-9a-f]{40}$/.test(a.sha);
+ for(const a of x.modules){if(!a||!Object.prototype.hasOwnProperty.call(known,a.id)||seen.has(a.id)||!valid(a,known[a.id].path)||(a.id==='rooms'&&!valid(a.ios,known.rooms.ios.path)))throw Error('허용되지 않은 모듈');seen.add(a.id);}
  return x;
 }
 async function gitHash(source){
@@ -58,7 +63,22 @@ async function compile(m,source){
  if(typeof source!=='string'||source.length>2000000||await gitHash(source)!==m.sha)throw Error('코드 무결성 검사 실패');
  if(!source.includes('// @version')||!source.includes(m.version))throw Error('버전 검사 실패');
  if(m.id==='theme')source=source.replace('<small>제타 테마 스튜디오</small>','<small>제타 스튜디오 · Beta</small>');
- return new Function(source+'\n//# sourceURL='+ROOT+m.commit+'/'+m.path);
+ const code=source+'\n//# sourceURL='+ROOT+m.commit+'/'+m.path;
+ const fn=new Function(code);
+ if(m.id!=='rooms')return fn;
+ // Room Manager must see native page fetch/XHR and history. No GM APIs are passed.
+ return ()=>runRoomManagerPage(code,m.version);
+}
+function runRoomManagerPage(code,version){
+ if(!TOP||FRAME)throw Error('룸매니저는 부모 페이지 전용입니다.');
+ const root=document.documentElement, mark='data-zeta-studio-rooms-state';
+ if(root.hasAttribute(mark)||document.getElementById('zeta-room-manager-style'))throw Error('기존 룸매니저 실행 중 · 개별 스크립트를 꺼 주세요.');
+ const payload='(function(){const root=document.documentElement;const mark='+JSON.stringify(mark)+';if(root.hasAttribute(mark))return;if(window.__zrmRoomManagerVersion||document.getElementById("zeta-room-manager-style")){root.setAttribute(mark,"duplicate");return;}root.setAttribute(mark,"starting");try{\n'+code+'\n;root.setAttribute(mark,window.__zrmPassiveNativeCaptureVersion==='+JSON.stringify(version)+'&&document.getElementById("zeta-room-manager-style")?"ready":"incomplete");}catch(e){root.setAttribute(mark,"error");console.error("[ZETA Studio Room Manager]",e);}})();';
+ try{if(typeof unsafeWindow!=='undefined'&&typeof unsafeWindow.Function==='function')unsafeWindow.Function(payload)();}catch(e){console.warn('[ZETA Studio] page-world execution unavailable',e);}
+ // Standard inline script fallback; respects site CSP.
+ if(!root.hasAttribute(mark)){const script=document.createElement('script');script.textContent=payload;try{(document.head||root).appendChild(script);}finally{script.remove();}}
+ const state=root.getAttribute(mark);
+ if(state!=='ready')throw Error(state==='duplicate'?'기존 룸매니저 실행 중 · 개별 스크립트를 꺼 주세요.':state?'룸매니저 초기화 미완료 · 새로고침 후 개별판을 사용해 주세요.':'페이지 실행 권한이 차단됨 · 개별 룸매니저 사용 필요');
 }
 let cfg={enabled:{theme:true},auto:true,interval:3600000};
 try{const s=await get('config',null);if(s&&typeof s==='object'){cfg={enabled:{...s.enabled,theme:true},auto:s.auto!==false,interval:[3600000,86400000].includes(s.interval)?s.interval:3600000};}}catch(e){errors.storage=String(e);}
@@ -72,9 +92,11 @@ async function refresh(force=false){
  }catch(e){errors.manifest=String(e);}
  return manifest;
 }
-async function load(m){
+async function load(entry){
+ if(entry.id==='rooms'&&!TOP)return;
+ const m=deviceModule(entry), key=cacheKey(m);
  let cache=null,fn=null,selected=m,source=null;
- try{cache=await get('code:'+m.id,null);}catch(e){errors[m.id]=String(e);}
+ try{cache=await get(key,null);}catch(e){errors[m.id]=String(e);}
  try{
   if(cache?.current?.meta?.sha===m.sha){source=cache.current.source;fn=await compile(m,source);}
   else {source=await fetchText(ROOT+m.commit+'/'+m.path);fn=await compile(m,source);}
@@ -87,7 +109,7 @@ async function load(m){
  try{fn();running.add(m.id);active[m.id]=selected.version;}
  catch(e){errors[m.id]='실행 실패: '+String(e);return;}
  if(selected.sha===m.sha&&cache?.current?.meta?.sha!==m.sha){
-  try{await put('code:'+m.id,{current:{meta:m,source},previous:cache?.current||null});}catch(e){errors[m.id]='캐시 저장 실패: '+String(e);}
+  try{await put(key,{current:{meta:m,source},previous:cache?.current||null});}catch(e){errors[m.id]='캐시 저장 실패: '+String(e);}
  }
 }
 await refresh();
@@ -100,7 +122,7 @@ const $=id=>sh.getElementById(id), say=t=>$('status').textContent=t;
 const save=async()=>{try{await put('config',cfg);say('설정 저장됨 · 새로고침 후 적용');}catch(e){say('저장 실패: '+e);}};
 function render(){
  const container=$('modules');container.replaceChildren();
- for(const m of manifest.modules){const r=document.createElement('div');r.className='row';const label=document.createElement('div'),title=document.createElement('div'),meta=document.createElement('small'),check=document.createElement('input');title.textContent=known[m.id].name;meta.textContent='배포 '+m.version+(active[m.id]?' · 실행 요청 '+active[m.id]:'')+(errors[m.id]?' · '+errors[m.id]:'');label.append(title,meta);check.type='checkbox';check.checked=!!cfg.enabled[m.id];check.disabled=m.id==='theme';check.setAttribute('aria-label',known[m.id].name);check.onchange=()=>{cfg.enabled[m.id]=check.checked;void save();};r.append(label,check);container.append(r);}
+ for(const m of manifest.modules){const r=document.createElement('div');r.className='row';const label=document.createElement('div'),title=document.createElement('div'),meta=document.createElement('small'),check=document.createElement('input');title.textContent=known[m.id].name;meta.textContent=(m.id==='rooms'?(isIOS?'iOS · ':'PC/Android · '):'')+'배포 '+deviceModule(m).version+(active[m.id]?(m.id==='rooms'?' · 실행 확인 ':' · 실행 요청 ')+active[m.id]:'')+(errors[m.id]?' · '+errors[m.id]:'');label.append(title,meta);check.type='checkbox';check.checked=!!cfg.enabled[m.id];check.disabled=m.id==='theme';check.setAttribute('aria-label',known[m.id].name);check.onchange=()=>{cfg.enabled[m.id]=check.checked;void save();};r.append(label,check);container.append(r);}
  $('auto').checked=cfg.auto;$('interval').value=String(cfg.interval);
  say(errors.manifest||errors.storage||('배포 '+manifest.release+' · 변경 적용은 새로고침'));
 }
