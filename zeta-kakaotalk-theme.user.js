@@ -1,15 +1,27 @@
 // ==UserScript==
 // @name         Zeta KakaoTalk Theme
 // @namespace    zeta-kakaotalk-theme
-// @version      3.50.111
+// @version      3.50.112
 // @description  Zeta 카카오톡 테마 (일기, 엔딩, 선택지, 신고, 수정 UI, 대화 프로필 및 인스타그램풍 제타그램)
 // @match        https://zeta-ai.io/*
-// @match        https://frame.pingpong.ai/v1/index.html
+// @match        https://www.zeta-ai.io/*
+// @match        https://frame.pingpong.ai/*
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-kakaotalk-theme.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-kakaotalk-theme.user.js
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
+
+(function bootstrap(){
+'use strict';
+const roots=['https://zeta-ai.io','https://www.zeta-ai.io'],frameOrigin='https://frame.pingpong.ai',channel='kt-frame-ready-v1',frame=location.origin===frameOrigin;
+const validPath=p=>/^\/v1\/(?:index\.html)?\/?$/.test(p);
+if(frame?window===top||!validPath(location.pathname):window!==top||!roots.includes(location.origin))return;
+const root=document.documentElement;if(!root){setTimeout(bootstrap,25);return;}
+const marker='data-kt-frame-bootstrap';if(root.hasAttribute(marker))return;root.setAttribute(marker,'');
+function run(){if(root.getAttribute(marker)==='ready')return;root.setAttribute(marker,'ready');start();}
+function start(){
+
 
 /*
  * 유지보수 지도 (실행에는 영향을 주지 않는 주석)
@@ -44,9 +56,7 @@
   const sceneFrame = location.origin === 'https://frame.pingpong.ai';
 
 
-  if (sceneFrame && new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io') {
-    return;
-  }
+
 
   const STYLE_ID = 'zeta-kakaotalk-theme-style';
   const ACTIVE = 'kt-chat-theme-active';
@@ -59,6 +69,11 @@
   const ENDING_ACTIVE = 'kt-ending-active';
 
   const CSS = `
+    /* iOS: limit the profile editor only while the visual viewport shrinks. */
+    html.kt-keyboard-open.kt-profile-edit-active main#contents,
+    html.kt-keyboard-open .kt-profile-edit-modal { max-height:var(--kt-viewport-height,100dvh)!important; min-height:0!important; overflow-y:auto!important; -webkit-overflow-scrolling:touch; scroll-padding-bottom:80px; }
+    html { -webkit-text-size-adjust:100%; }
+
     :root {
       --kt-yellow: #FEE500;
       --kt-yellow-hover: #F5DC00;
@@ -10802,6 +10817,15 @@
   }
 
   function start() {
+    const viewport=window.visualViewport;
+    if(viewport){
+      const root=document.documentElement;
+      const mobile=/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Mac/.test(navigator.platform||'')&&navigator.maxTouchPoints>1);
+      if(mobile){
+        const updateViewport=()=>{const keyboard=window.innerHeight-viewport.height>100;root.style.setProperty('--kt-viewport-height',Math.round(viewport.height)+'px');root.classList.toggle('kt-keyboard-open',keyboard);};
+        viewport.addEventListener('resize',updateViewport);window.addEventListener('pageshow',updateViewport);updateViewport();
+      }
+    }
     const restoreTheme = () => {
       if (document.hidden) return;
       // The latest installed theme owns recovery, including custom palettes.
@@ -10850,4 +10874,23 @@
   document.documentElement.dataset.ktThemeRuntime = '1';
 
   start();
+})();
+
+}
+if(!frame){
+ window.addEventListener('message',e=>{if(e.origin!==frameOrigin||e.data?.type!==channel||!e.source)return;
+  const ok=Array.from(document.querySelectorAll('iframe[src]')).some(f=>{try{const u=new URL(f.src,location.href);return f.contentWindow===e.source&&u.origin===frameOrigin&&validPath(u.pathname);}catch(_){return false;}});
+  if(ok)e.source.postMessage({type:channel+'-ack'},frameOrigin);
+ });
+ run();return;
+}
+const declared=new URLSearchParams(location.hash.slice(1)).get('host');
+let referred='';try{referred=new URL(document.referrer).origin;}catch(_){}
+if(roots.includes(declared)||roots.includes(referred)){run();return;}
+let timer=0,deadline=0;
+const stop=()=>{clearInterval(timer);clearTimeout(deadline);timer=0;window.removeEventListener('message',receive);};
+const receive=e=>{if(e.source!==parent||!roots.includes(e.origin)||e.data?.type!==channel+'-ack')return;stop();run();};
+function ask(){for(const o of roots)parent.postMessage({type:channel},o);}
+function connect(){if(document.hidden||root.getAttribute(marker)==='ready'||timer)return;window.addEventListener('message',receive);ask();timer=setInterval(ask,250);deadline=setTimeout(stop,30000);}
+window.addEventListener('pageshow',connect);document.addEventListener('visibilitychange',connect);connect();
 })();
