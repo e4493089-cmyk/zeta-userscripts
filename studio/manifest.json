@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "release": "2.0.0-beta.7",
+  "release": "2.0.0-beta.8",
   "modules": [
     {
       "id": "theme",
       "name": "테마 · OOC 보관함",
       "path": "zeta-theme-studio.user.js",
-      "version": "1.1.43",
-      "sha": "ed7891158ff9d4ebc822070c484e798fcf62f089",
-      "commit": "4908a5eb1a0d48f09c5a2451cfbf70f94284d85c"
+      "version": "1.1.44",
+      "sha": "eab4d65b2118d43e9ccdc326fe95df10ebc06924",
+      "commit": "05eb6f1d858b739afb6f835a932f897a18339890"
     },
     {
       "id": "search",
