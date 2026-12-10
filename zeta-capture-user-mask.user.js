@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.29
+// @version      0.2.30
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -199,6 +199,30 @@
     const save=btn('적용',()=>{if(!add())return;if(!draft.length){error('가릴 이름을 하나 이상 추가해 주세요.');return;}setManualName(draft.join('\n'),true);closeNameInput();fullScanPending=true;apply();},'background:#333;color:#fff;min-width:72px;');
     footer.append(reset,save);box.append(header,chips,inputRow,hint,status,footer);document.body.append(box);render();
   }
+  const EYE_ON='<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.1 12s3.6-7 9.9-7 9.9 7 9.9 7-3.6 7-9.9 7-9.9-7-9.9-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF='<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M6.7 6.7C3.8 8.8 2 12 2 12s3.6 7 10 7c1.8 0 3.4-.6 4.7-1.5M10 5.2c.6-.1 1.3-.2 2-.2 6.4 0 10 7 10 7s-1 1.9-2.7 3.7"/></svg>';
+  function placeNameButton(b){
+    // Stay outside the capture DOM so this control cannot appear in the saved image.
+    // Reserve space for any native right-hand toolbar action (clear/save/share).
+    const headerSelector='[data-sentry-component="CaptureModeHeader"],[data-kt-capture-header],[data-zts-capture-header],header:has([data-testid^="capture-mode-header-"]),header:has('+SAVE+')';
+    const headers=[...document.querySelectorAll(headerSelector)].filter(visible);
+    const width=document.documentElement.clientWidth||window.innerWidth;
+    let top=8,right=10;
+    for(const header of headers){
+      const rect=header.getBoundingClientRect();
+      if(rect.height<24||rect.height>140||rect.bottom<=0||rect.top>100||rect.width<width*.5)continue;
+      top=Math.max(4,Math.round(rect.top+(rect.height-36)/2));
+      const controls=[...header.querySelectorAll('button,[role="button"]')].filter(visible);
+      for(const control of controls){
+        const r=control.getBoundingClientRect();
+        if(r.width>0&&r.right>width-54&&r.left>width*.55&&r.bottom>top&&r.top<top+36)right=Math.max(right,Math.ceil(width-r.left+5));
+      }
+      break;
+    }
+    const t=top+'px',r=right+'px';
+    if(b.style.top!==t)b.style.setProperty('top',t,'important');
+    if(b.style.right!==r)b.style.setProperty('right',r,'important');
+  }
   function updateNameUI(){
     if(!document.body)return;
     const active=!!room&&localCapture&&captureActive;
@@ -208,10 +232,14 @@
     }
     if(!b){
       b=document.createElement('button');b.id=NAME_BUTTON;b.type='button';
-      b.style.cssText='position:fixed;right:12px;bottom:calc(102px + env(safe-area-inset-bottom));z-index:2147483645;border:1px solid #ddd;border-radius:8px;background:#fff;color:#374151;padding:7px 10px;font:12px system-ui;box-shadow:0 2px 8px #0001';
-      b.onclick=showNameInput;document.body.append(b);
+      b.setAttribute('aria-label','가릴 이름 설정');b.title='가릴 이름 설정';
+      b.style.cssText='position:fixed!important;top:8px!important;right:10px!important;bottom:auto!important;left:auto!important;z-index:2147483645!important;display:grid!important;place-items:center!important;width:36px!important;height:36px!important;min-width:36px!important;min-height:36px!important;margin:0!important;padding:0!important;border:0!important;border-radius:50%!important;background:transparent!important;color:#26343c!important;box-shadow:none!important;line-height:1!important;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent';
+      b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();showNameInput();});
+      document.body.append(b);
     }
-    const label='이름 가리기';if(b.textContent!==label)b.textContent=label;
+    const masked=sortedNames().length>0?'1':'0';
+    if(b.dataset.masked!==masked){b.dataset.masked=masked;b.innerHTML=masked==='1'?EYE_OFF:EYE_ON;}
+    placeNameButton(b);
     if(!manualPrompted&&!apiPending){manualPrompted=true;if(!sortedNames().length&&!document.getElementById(NAME_PANEL))showNameInput();}
   }
   function installStyle() {
@@ -657,6 +685,7 @@
     window.addEventListener('popstate',()=>{if(!inChatFrame&&clearRoom(hostRoom()))broadcast(true);if(captureActive||observing)scheduleApply();},{signal:life.signal});
     broadcast(true);
     window.addEventListener('pageshow',()=>{if(captureActive||localCaptureActive())scheduleApply();},{capture:true,signal:life.signal});
+    window.addEventListener('resize',()=>{if(captureActive&&localCapture)updateNameUI();},{passive:true,signal:life.signal});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&captureActive)scheduleApply();},{capture:true,signal:life.signal});
 
     document.addEventListener(
