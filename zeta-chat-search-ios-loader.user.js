@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         대화 검색 · iOS 로더
 // @namespace    zeta-chat-search-loader-ios
-// @version      1.0.3
+// @version      1.0.4
 // @description  iOS Userscripts용 독립 실행판 (본체 0.3.15 기반). 기존 일반판과 동시에 실행하지 마세요.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -25,7 +25,7 @@
   const contextChannel = 'zcs-room-context';
   let pendingFrameJump = '';
   const diagRows = [], diagLimit = 160;
-  let frameHandshakeSeen = false;
+  let frameHandshakeSeen = false, activeChatFrame=null;
   function diag(stage, data = {}) {
     const row = { at: new Date().toISOString(), side: inChatFrame ? 'iframe' : 'parent', stage };
     for (const [k,v] of Object.entries(data)) if (typeof v === 'boolean' || typeof v === 'number' || (k === 'error' && /^[A-Za-z]{1,40}$/.test(v))) row[k] = v;
@@ -40,7 +40,7 @@
     box.style.cssText = 'position:fixed;inset:12% 12px auto;max-width:520px;margin:auto;z-index:2147483647;background:#fff;color:#374151;border:1px solid #ddd;border-radius:12px;padding:12px;font:12px/1.5 system-ui;box-shadow:0 8px 32px #0003';
     const title = document.createElement('div'); title.textContent = '대화 검색 · 오류 로그'; title.style.fontWeight = '700';
     const pre = document.createElement('textarea'); pre.readOnly = true; pre.style.cssText = 'width:100%;height:40vh;box-sizing:border-box;margin:8px 0;font:11px/1.4 monospace;color:#374151;background:#f6f6f6;border:0;padding:8px';
-    const refresh = () => { pre.value = JSON.stringify({version:'1.0.3',side:inChatFrame?'iframe':'parent',roomKnown:!!currentRoomId(),chatLog:!!chatLog(),iframes:document.querySelectorAll('iframe').length,handshake:inChatFrame?!!frameRoomId:frameHandshakeSeen,storage:'parent-indexeddb',events:diagRows},null,2); };
+    const refresh = () => { pre.value = JSON.stringify({version:'1.0.4',side:inChatFrame?'iframe':'parent',roomKnown:inChatFrame?!!frameRoomId:/\/rooms\/[^/?#]+/.test(location.pathname),chatLog:!!document.querySelector('[role="log"]'),iframes:document.querySelectorAll('iframe').length,handshake:inChatFrame?!!frameRoomId:frameHandshakeSeen,storage:'parent-indexeddb',events:diagRows},null,2); };
     const copy = document.createElement('button'); copy.textContent = '복사'; copy.onclick = async () => { refresh(); try { await navigator.clipboard.writeText(pre.value); copy.textContent='복사됨'; } catch (_) { pre.focus(); pre.select(); try { if(document.execCommand('copy')) copy.textContent='복사됨'; } catch (_) {} } };
     const close = document.createElement('button'); close.textContent = '닫기'; close.onclick = () => box.remove();
     const reload = document.createElement('button'); reload.textContent = '새 로그'; reload.onclick = refresh;
@@ -130,7 +130,9 @@
         }
       }
       if (frame && roomId && event.origin === 'https://frame.pingpong.ai' && event.data?.type === contextChannel) {
+        activeChatFrame=frame;
         if(!frameHandshakeSeen){frameHandshakeSeen=true;diag('handshake-parent-ok');}
+        document.getElementById('zeta-chat-search-error-notice')?.remove();
         if (event.data.exportId && typeof event.data.exportText === 'string' && event.data.roomId === roomId) {
           try {
             saveIndexedText(event.data.exportText, roomId);
@@ -169,7 +171,7 @@
 
   if (window.top !== window.self && !inChatFrame) return;
 
-  const SCRIPT_VERSION = '0.3.15-ios.3';
+  const SCRIPT_VERSION = '0.3.15-ios.4';
   if (window.__zetaChatSearchVersion || document.documentElement?.hasAttribute('data-zcs-ios-active')) return;
   window.__zetaChatSearchVersion = SCRIPT_VERSION;
   document.documentElement?.setAttribute('data-zcs-ios-active','');
@@ -424,8 +426,6 @@
   // 예전 색인 행을 제거한다. 가상 스크롤로 DOM에서 잠깐 사라진 것만 보고 지우지는 않는다.
   async function pruneMissingRoomMessages(roomId, seenKeys) {
     if (!roomId || !(seenKeys instanceof Set)) return 0;
-    // iOS virtual scrolling may skip messages; never delete stored rows based solely on this scan.
-    diag('prune-skipped',{count:seenKeys.size}); return 0;
     const stored = await loadRoomMessages(roomId);
     const stale = stored.filter(row => row?.key && !seenKeys.has(row.key));
     if (!stale.length) return 0;
@@ -643,9 +643,47 @@
     return value.length + ':' + (hash >>> 0);
   }
 
+  function frameCommand(op,onProgress) {
+    if(inChatFrame||!activeChatFrame?.isConnected||!isVersionedSceneUrl(activeChatFrame.src))return Promise.reject(new Error('대화 아이프레임 연결 없음'));
+    const roomId=currentRoomId();
+    const frame=activeChatFrame.contentWindow;
+    return new Promise((resolve,reject)=>{
+      const ch=new MessageChannel(),port=ch.port1;let timer,poll,done=false;
+      const finish=(fn,v)=>{if(done)return;done=true;clearTimeout(timer);clearInterval(poll);port.close();fn(v);};
+      const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>{try{port.postMessage({type:'cancel'});}catch(_){}diag('frame-command-timeout',{error:'TimeoutError'});finish(reject,new Error('대화 아이프레임 응답 시간 초과'));},30000);};
+      arm();
+      if(op==='scan')poll=setInterval(()=>{if(deepLoadAborted||currentRoomId()!==roomId||!activeChatFrame?.isConnected)try{port.postMessage({type:'cancel'});}catch(_){}},250);
+      port.onmessage=e=>{
+        const m=e.data;
+        if(m?.type==='progress'){arm();onProgress?.(Number(m.count)||0,m.phase==='up'?'up':'down');return;}
+        if(m?.type==='heartbeat'){arm();return;}
+        if(m?.type==='done')finish(resolve,m.value);
+        else if(m?.type==='error')finish(reject,new Error('아이프레임 색인 실패 · 오류 로그 확인'));
+      };
+      try{frame.postMessage({type:contextChannel+'-command',op,roomId},'https://frame.pingpong.ai',[ch.port2]);}
+      catch(e){finish(reject,e);}
+    });
+  }
+  if(inChatFrame) window.addEventListener('message',e=>{
+    const m=e.data,port=e.ports?.[0];
+    if(e.source!==window.parent||e.origin!=='https://zeta-ai.io'||m?.type!==contextChannel+'-command'||!port||m.roomId!==frameRoomId)return;
+    if(!['scan','capture'].includes(m.op)){port.close();return;}
+    if(deepLoadRunning){port.postMessage({type:'error'});port.close();return;}
+    let canceled=false;
+    port.onmessage=ev=>{if(ev.data?.type==='cancel'){canceled=true;if(m.op==='scan')deepLoadAborted=true;}};
+    const heartbeat=setInterval(()=>{try{port.postMessage({type:'heartbeat'});}catch(_){}},5000);
+    void (async()=>{
+      try {
+        const value=m.op==='scan'?await deepIndex((count,phase)=>port.postMessage({type:'progress',count,phase})):await captureRendered();
+        if(!canceled)port.postMessage({type:'done',value});else port.postMessage({type:'done',value});
+      } catch(e){diag('frame-command-error',{error:errName(e)});try{port.postMessage({type:'error'});}catch(_){}}
+      finally{clearInterval(heartbeat);port.close();}
+    })();
+  });
   async function captureRendered(seenKeys = null, indexedKeys = null, bodies = null, scope = null) {
     const roomId = currentRoomId();
     if (!roomId) return 0;
+    if(!inChatFrame&&!chatLog())return 0; // iframe automatically captures its own DOM
     if (scope && !indexScopeValid(scope)) throw new Error('대화방이 바뀌어 색인을 중단했어요.');
     if (roomId !== knownRoomId) {
       knownRoomId = roomId;
@@ -711,6 +749,10 @@
   async function deepIndex(onProgress) {
     const log = chatLog();
     const roomId = currentRoomId();
+    if(!log&&!inChatFrame&&roomId&&!deepLoadRunning&&activeChatFrame?.isConnected){
+      deepLoadRunning=true;deepLoadAborted=false;diag('frame-scan-start');
+      try{return await frameCommand('scan',onProgress);}finally{deepLoadRunning=false;}
+    }
     if (!log || !roomId || deepLoadRunning) {diag('scan-unavailable',{log:!!log,room:!!roomId,running:deepLoadRunning});throw new Error(!log?'대화 목록을 찾지 못했습니다. 아이프레임 실행 여부를 확인해 주세요.':'색인 실행 조건을 충족하지 못했습니다.');}
     diag('scan-start',{height:log.scrollHeight,viewport:log.clientHeight,dom:log.querySelectorAll(MESSAGE_SELECTOR).length});
 
@@ -782,7 +824,7 @@
       if(!seenKeys.size&&!deepLoadAborted)throw new Error('대화 요소는 찾았지만 색인 가능한 메시지가 없습니다. 오류 로그를 확인해 주세요.');
       if (completed) {
         requireIndexScope(scope);
-        removed = await pruneMissingRoomMessages(roomId, seenKeys);
+        diag('prune-skipped',{count:seenKeys.size});
       }
       return { added, removed, completed };
     } finally {
@@ -1146,7 +1188,8 @@
     let rows = [];
     const reload = async () => {
       if (!panel.isConnected || currentRoomId() !== roomId) return rows;
-      await captureRendered();
+      if(!inChatFrame&&!chatLog()&&activeChatFrame?.isConnected&&!deepLoadRunning){try{await frameCommand('capture');}catch(e){diag('frame-capture-error',{error:errName(e)});}}
+      else await captureRendered();
       rows = await loadRoomMessages(roomId);
       return rows;
     };
@@ -1708,21 +1751,8 @@
         diagnosticNotice('대화 검색 아이프레임 연결 확인');
       }
     },12000);
-    if(inChatFrame) {
-      // Copy previous frame-local index, if Safari still permits it. Never delete it.
-      void (async()=>{
-        try{
-          const db=await openDb();
-          const rows=await new Promise((resolve,reject)=>{
-            const tx=db.transaction(STORE,'readonly'),q=tx.objectStore(STORE).index('room').getAll(frameRoomId);
-            q.onsuccess=()=>resolve(q.result||[]);q.onerror=()=>reject(q.error);
-          });
-          const existing=new Set((await loadRoomMessages(frameRoomId)).map(r=>r.key));
-          const missing=rows.filter(r=>validRow(r,frameRoomId)&&!existing.has(r.key));
-          await saveMessages(missing);diag('legacy-copy',{count:missing.length});
-        }catch(e){diag('legacy-copy-error',{error:errName(e)});}
-      })();
-    }
+    // Previous iframe-local indexes remain untouched; rebuild into parent storage.
+
   }
 
   if (document.readyState === 'loading') {
