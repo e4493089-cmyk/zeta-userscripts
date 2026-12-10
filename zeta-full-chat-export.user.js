@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Zeta Full Chat Export
 // @namespace    zeta-personal-tools
-// @version      0.3.23
+// @version      0.3.24
 // @description  Zeta 대화 전체 또는 책갈피 사이 구간을 Markdown/TXT로 저장합니다.
 // @match        https://zeta-ai.io/*
-// @match        https://frame.pingpong.ai/v1/index.html
+// @match        https://frame.pingpong.ai/v*/index.html
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-full-chat-export.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-full-chat-export.user.js
 // @run-at       document-start
@@ -13,6 +13,11 @@
 
 (async () => {
   'use strict';
+
+  function isVersionedSceneUrl(raw) {
+    try { const u = new URL(raw, location.href); return u.origin === 'https://frame.pingpong.ai' && /^\/v\d+\/index\.html$/.test(u.pathname); } catch (_) { return false; }
+  }
+
 
   function offerDownload(name, content, type) {
     document.getElementById('zfce-download-ready')?.dispatchEvent(new Event('zfce-close'));
@@ -77,7 +82,7 @@
     window.addEventListener('message', event => {
       if (event.origin !== 'https://frame.pingpong.ai' || event.data?.type !== 'zfce-download-file') return;
       const frame = [...document.querySelectorAll('iframe')].find(node =>
-        node.contentWindow === event.source && node.src.startsWith('https://frame.pingpong.ai/v1/index.html'));
+        node.contentWindow === event.source && isVersionedSceneUrl(node.src));
       const port = event.ports[0];
       const data = event.data;
       if (!frame || !port || !data.roomId || data.roomId !== currentRoomId() || typeof data.content !== 'string' ||
@@ -95,6 +100,7 @@
   const inChatFrame = location.origin === 'https://frame.pingpong.ai';
   let frameRoomId = '';
   const contextChannel = 'zfce-room-context';
+  if (inChatFrame && !/^\/v\d+\/index\.html$/.test(location.pathname)) return;
   if (inChatFrame) {
     if (new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io' || window.parent === window) return;
     void new Promise(resolve => {
@@ -118,7 +124,7 @@
     }).then(roomId => { frameRoomId = roomId; });
   } else if (location.origin === 'https://zeta-ai.io' && window === window.top) {
     window.addEventListener('message', event => {
-      const frame = [...document.querySelectorAll('iframe')].find(frame => frame.contentWindow === event.source && frame.src.startsWith('https://frame.pingpong.ai/v1/index.html'));
+      const frame = [...document.querySelectorAll('iframe')].find(frame => frame.contentWindow === event.source && isVersionedSceneUrl(frame.src));
       const roomId = location.pathname.match(/\/rooms\/([^/?#]+)/)?.[1];
       if (frame && roomId && event.origin === 'https://frame.pingpong.ai' && event.data?.type === contextChannel) {
         event.source.postMessage({ type: contextChannel, roomId }, event.origin);
@@ -130,7 +136,7 @@
   // Use the authenticated request function already supplied to Zeta's scene host.
   // Tokens stay in the parent page; the child can request only this room's read APIs.
   function findSceneRequest(roomId) {
-    for (const frame of document.querySelectorAll('iframe[src^="https://frame.pingpong.ai/v1/index.html"]')) {
+    for (const frame of [...document.querySelectorAll('iframe')].filter(frame => isVersionedSceneUrl(frame.src))) {
       for (let node = frame; node; node = node.parentElement) {
         const key = Object.keys(node).find(key => key.startsWith('__reactFiber$'));
         for (let fiber = key && node[key], depth = 0; fiber && depth < 80; fiber = fiber.return, depth++) {
@@ -160,7 +166,7 @@
     window.addEventListener('message', async event => {
       if (event.origin !== 'https://frame.pingpong.ai' || event.data?.type !== 'zfce-read-api') return;
       const port = event.ports[0];
-      const frame = [...document.querySelectorAll('iframe')].find(el => el.contentWindow === event.source && el.src.startsWith('https://frame.pingpong.ai/v1/index.html'));
+      const frame = [...document.querySelectorAll('iframe')].find(el => el.contentWindow === event.source && isVersionedSceneUrl(el.src));
       const roomId = currentRoomId();
       const {resource,cursor} = event.data;
       if (!port || !frame || event.data.roomId !== roomId || !roomId || !['bookmarks','messages'].includes(resource) || typeof cursor !== 'string' || cursor.length > 2048) { port?.close(); return; }
