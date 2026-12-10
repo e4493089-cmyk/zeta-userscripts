@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         대화 검색 · iOS 로더
 // @namespace    zeta-chat-search-loader-ios
-// @version      1.0.0
-// @description  페이지 실행 환경을 유지하는 의존성 로더. 본체 버전 0.3.14 기존 일반판과 동시에 실행하지 마세요.
+// @version      1.0.1
+// @description  페이지 실행 환경을 유지하는 의존성 로더. 본체 버전 0.3.15 기존 일반판과 동시에 실행하지 마세요.
 // @match        https://zeta-ai.io/*
-// @match        https://frame.pingpong.ai/v1/index.html
+// @match        https://frame.pingpong.ai/v*/index.html
 // @run-at       document-start
 // @inject-into  page
 // @grant        none
-// @require      https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/85fd04c6191ac68f6befa1461c917408a2e9113d/zeta-chat-search.user.js
+// @require      https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/d8b3c066de16cf48c7954037d5ec70339ea47afc/zeta-chat-search.user.js
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-chat-search-ios-loader.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-chat-search-ios-loader.user.js
 // ==/UserScript==
