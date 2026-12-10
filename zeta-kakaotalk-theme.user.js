@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta KakaoTalk Theme
 // @namespace    zeta-kakaotalk-theme
-// @version      3.50.115
+// @version      3.50.116
 // @description  Zeta 카카오톡 테마 (일기, 엔딩, 선택지, 신고, 수정 UI, 대화 프로필 및 인스타그램풍 제타그램)
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -9398,6 +9398,10 @@ function start(){
       color:#26343c!important;-webkit-text-fill-color:currentColor!important;
     }
 
+
+    /* Capture toolbar independent of the chat palette. */
+html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-kt-capture-header],[data-sentry-component="CaptureModeHeader"],header:has([data-testid^="capture-mode-header-"]),nav:has([data-testid^="capture-mode-header-"]),.kt-chat-header-layer:has([data-testid^="capture-mode-header-"]),[class~="top-0"]:has([data-testid^="capture-mode-header-"]):not(:has([role="log"],[data-capture-page]))),html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-kt-capture-header],[data-sentry-component="CaptureModeHeader"],header:has([data-testid^="capture-mode-header-"]),nav:has([data-testid^="capture-mode-header-"]),.kt-chat-header-layer:has([data-testid^="capture-mode-header-"]),[class~="top-0"]:has([data-testid^="capture-mode-header-"]):not(:has([role="log"],[data-capture-page]))) :is(header,nav){background:rgb(255,255,255)!important;background-image:none!important;background-color:rgb(255,255,255)!important;color:rgb(38,52,60)!important;-webkit-text-fill-color:currentColor!important;border-color:rgb(228,233,236)!important;}html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-kt-capture-header],[data-sentry-component="CaptureModeHeader"],header:has([data-testid^="capture-mode-header-"]),nav:has([data-testid^="capture-mode-header-"]),.kt-chat-header-layer:has([data-testid^="capture-mode-header-"]),[class~="top-0"]:has([data-testid^="capture-mode-header-"]):not(:has([role="log"],[data-capture-page]))) :is(h1,h2,h3,h4,p,div,span,button,a,svg,[class*="text-white"]){color:rgb(38,52,60)!important;-webkit-text-fill-color:currentColor!important;text-shadow:none!important;}html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-kt-capture-header],[data-sentry-component="CaptureModeHeader"],header:has([data-testid^="capture-mode-header-"]),nav:has([data-testid^="capture-mode-header-"]),.kt-chat-header-layer:has([data-testid^="capture-mode-header-"]),[class~="top-0"]:has([data-testid^="capture-mode-header-"]):not(:has([role="log"],[data-capture-page]))) svg :is([fill="white"],[fill="#fff"],[fill="#ffffff"]){fill:currentColor!important;}html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-kt-capture-header],[data-sentry-component="CaptureModeHeader"],header:has([data-testid^="capture-mode-header-"]),nav:has([data-testid^="capture-mode-header-"]),.kt-chat-header-layer:has([data-testid^="capture-mode-header-"]),[class~="top-0"]:has([data-testid^="capture-mode-header-"]):not(:has([role="log"],[data-capture-page]))) svg :is([stroke="white"],[stroke="#fff"],[stroke="#ffffff"]){stroke:currentColor!important;}
+html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-sentry-component="CapturePreview"],section:has(> header :is([aria-label="Save captured image"],[aria-label="Share captured image"]))) > :is(header,div:has(> header)),html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-sentry-component="CapturePreview"],section:has(> header :is([aria-label="Save captured image"],[aria-label="Share captured image"]))) > :is(header,div:has(> header)) :is(header,nav){background:rgb(255,255,255)!important;background-image:none!important;background-color:rgb(255,255,255)!important;color:rgb(38,52,60)!important;-webkit-text-fill-color:currentColor!important;border-color:rgb(228,233,236)!important;}html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-sentry-component="CapturePreview"],section:has(> header :is([aria-label="Save captured image"],[aria-label="Share captured image"]))) > :is(header,div:has(> header)) :is(h1,h2,h3,h4,p,div,span,button,a,svg,[class*="text-white"]){color:rgb(38,52,60)!important;-webkit-text-fill-color:currentColor!important;text-shadow:none!important;}html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-sentry-component="CapturePreview"],section:has(> header :is([aria-label="Save captured image"],[aria-label="Share captured image"]))) > :is(header,div:has(> header)) svg :is([fill="white"],[fill="#fff"],[fill="#ffffff"]){fill:currentColor!important;}html.${ACTIVE}.${ACTIVE} :is(#zeta,#contents,body) :is([data-sentry-component="CapturePreview"],section:has(> header :is([aria-label="Save captured image"],[aria-label="Share captured image"]))) > :is(header,div:has(> header)) svg :is([stroke="white"],[stroke="#fff"],[stroke="#ffffff"]){stroke:currentColor!important;}
 `;
 
   // Resolve known routes from the URL before looking at the outgoing screen's DOM.
@@ -10586,6 +10590,15 @@ function start(){
  const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
  const marked=new Set();
  for(const el of document.querySelectorAll('[data-sentry-component="CaptureModeHeader"],[data-sentry-component="CapturePreview"] header,header:has([data-testid^="capture-mode-header-"])'))if(visible(el))marked.add(el);
+  for(const control of document.querySelectorAll('[data-testid^="capture-mode-header-"]')){
+   if(!visible(control))continue;
+   const bar=control.closest('[data-sentry-component="CaptureModeHeader"],header,nav,.kt-chat-header-layer,[class~="top-0"]');
+   if(bar&&!bar.querySelector('[role="log"],[data-capture-page]')&&bar.getBoundingClientRect().height<180)marked.add(bar);
+  }
+  for(const bar of [...marked]){
+   const outer=bar.parentElement?.closest('.kt-chat-header-layer,[class~="top-0"],[data-sentry-component="CaptureModeHeader"]');
+   if(outer&&visible(outer)&&outer.getBoundingClientRect().height<180&&!outer.querySelector('[role="log"],[data-capture-page]'))marked.add(outer);
+  }
  for(const el of document.querySelectorAll('header,h1,h2,h3,[role="heading"]')){
   if(!visible(el)||el.textContent.replace(/\s/g,'')!=='대화캡처')continue;
   let bar=el.closest('header')||el.parentElement;
@@ -10737,7 +10750,7 @@ function start(){
 
   const PASSIVE_CONTENT = '[data-sentry-component="BodyView"], [role="log"][aria-label="Chat messages"], [data-sentry-component="RoomList"], [data-testid^="room-list-item-"], [testid^="room-list-item-"]';
   const SPECIAL_CONTENT = '[data-testid="character-diary-safe-area"], [data-slot="ending-panel"], [data-testid="phone-peek-panel"], [data-testid="message-phone-backdrop"], [data-testid="message-phone-shell"], [data-sentry-component="DeleteModeHeader"], [role="dialog"], [data-sentry-component="KeyboardAvoidingView"]';
-  const SCREEN_STRUCTURE = '[role="group"][aria-label="My chat profiles"], [data-testid^="delete-mode-header-"], [data-testid="bottom-panel-slot"], [data-expanded], header, footer, [data-testid="dream-panel"], [data-testid="dream-safe-area"], [data-testid="message-phone-backdrop"], [data-testid="message-phone-shell"], [data-testid="character-diary-safe-area"], [data-slot="ending-panel"], [data-testid="phone-peek-panel"], [data-testid="anonymous-board-safe-area"], [data-testid="zetagram-panel"], [data-testid="capture-mode-header-back"], main#contents, #portal-container, header[data-sentry-component="Header"], [data-sentry-component="RoomList"], [data-sentry-component="ChatProfileForm"], [data-sentry-component="BookmarkList"], [data-sentry-component="SavedRoomListPage"], [data-sentry-component="SavedRoomHeader"]';
+  const SCREEN_STRUCTURE = '[role="group"][aria-label="My chat profiles"], [data-testid^="delete-mode-header-"], [data-testid="bottom-panel-slot"], [data-expanded], header, footer, [data-testid="dream-panel"], [data-testid="dream-safe-area"], [data-testid="message-phone-backdrop"], [data-testid="message-phone-shell"], [data-testid="character-diary-safe-area"], [data-slot="ending-panel"], [data-testid="phone-peek-panel"], [data-testid="anonymous-board-safe-area"], [data-testid="zetagram-panel"], [data-testid^="capture-mode-header-"], [data-sentry-component="CaptureModeHeader"], main#contents, #portal-container, header[data-sentry-component="Header"], [data-sentry-component="RoomList"], [data-sentry-component="ChatProfileForm"], [data-sentry-component="BookmarkList"], [data-sentry-component="SavedRoomListPage"], [data-sentry-component="SavedRoomHeader"]';
 
   function isSpecialContent(node) {
     return node instanceof Element && (node.matches(SPECIAL_CONTENT) || !!node.querySelector(SPECIAL_CONTENT));
