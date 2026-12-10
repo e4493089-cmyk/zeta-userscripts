@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.27
+// @version      0.2.28
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -44,12 +44,12 @@
   const isScene=f=>{try{const u=new URL(f.src,location.href);return u.origin===FRAME&&/^\/v\d+\/index\.html$/.test(u.pathname);}catch(_){return false;}};
   const frames=()=>[...document.querySelectorAll('iframe')].filter(f=>f.contentWindow&&isScene(f));
   const frameStates=new Map();
-  let room=inChatFrame?'':hostRoom(),remoteCapture=false,remoteAt=0,lastBroadcast='',localCapture=false,needNames=true,diagTimer=0;
+  let room=inChatFrame?'':hostRoom(),remoteCapture=false,lastBroadcast='',localCapture=false,needNames=true;
   function visible(el){return el.isConnected&&!el.closest('[hidden],[aria-hidden="true"],[inert]')&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden';}
   function clearRoom(next){
     next=validRoom(next)?next:'';
     if(next===room)return false;
-    stopWatching();cancelNameLookup();apiAttempted=false;apiSourceCount=0;restoreMasks();room=next;userNames.clear();sharedNames.clear();manualNames.clear();manualValue='';manualPrompted=false;frameStates.clear();diagFrames.clear();remoteCapture=false;remoteAt=0;lastBroadcast='';captureActive=false;fullScanPending=true;dirtyRoots.clear();localCapture=false;needNames=true;diagAttemptUntil=0;diagMatches=diagWrapped=diagPasses=diagRejected=diagScanRoots=0;diagLayout={checked:0,right:0,left:0,ambiguous:0,semantic:0};diagEvents.length=0;diag('room-change',{roomKnown:!!room});closeDiag();return true;
+    stopWatching();cancelNameLookup();apiAttempted=false;apiSourceCount=0;restoreMasks();room=next;userNames.clear();sharedNames.clear();manualNames.clear();manualValue='';manualPrompted=false;frameStates.clear();remoteCapture=false;lastBroadcast='';captureActive=false;fullScanPending=true;dirtyRoots.clear();localCapture=false;needNames=true;closeNameInput();return true;
   }
   function sharedUpdate(values,capture){
     const incoming=new Set(values.filter(validName).slice(0,100));
@@ -63,7 +63,7 @@
   function updateFrameStates(){
     const ns=new Set();let active=false;
     for(const [frame,v] of frameStates){
-      if(!frame.isConnected||v.room!==room){frameStates.delete(frame);diagFrames.delete(frame);continue;}
+      if(!frame.isConnected||v.room!==room){frameStates.delete(frame);continue;}
       for(const n of v.names)ns.add(n);active=active||v.capture;
     }
     sharedUpdate([...ns],active);
@@ -71,39 +71,36 @@
   function broadcast(force=false){
     if(stopped)return;
     const names=iosManual&&inChatFrame?[]:[...new Set([...manualNames,...userNames])].slice(0,100),capture=localCapture;
-    const key=JSON.stringify([room,names,capture]);
+    const key=JSON.stringify([room,names,capture,manualValue]);
     if(!force&&lastBroadcast===key)return;lastBroadcast=key;
-    if(inChatFrame){try{window.parent.postMessage({type:CHANNEL,kind:'state',room,names,capture},HOST);}catch(e){diag('bridge-send',{error:diagError(e)});}}
+    if(inChatFrame){try{window.parent.postMessage({type:CHANNEL,kind:'state',room,names,capture},HOST);}catch(_){}}
     else for(const f of frames()){
-      try{f.contentWindow.postMessage({type:CHANNEL,kind:'context',room,names,capture,manualValue:iosManual?manualValue:undefined,requestState:force},FRAME);}catch(_){}
+      try{f.contentWindow.postMessage({type:CHANNEL,kind:'context',room,names,capture,manualValue,requestState:force},FRAME);}catch(_){}
     }
   }
   function bridge(e){
     const m=e.data;if(stopped||m?.type!==CHANNEL)return;
     if(inChatFrame){
       if(e.origin!==HOST||e.source!==window.parent)return;
-      if(m.kind==='diagnostics-request'){if(!iosManual&&m.room===room)try{window.parent.postMessage({type:CHANNEL,kind:'diagnostics-result',room,diagnostics:frameDiagPayload()},HOST);}catch(_){}return;}
       if(m.kind==='capture-intent'){if(room&&m.room===room)wakeCapture();return;}
       if(m.kind!=='context')return;
-      remoteAt=Date.now();const changed=clearRoom(m.room);remoteAt=Date.now();
-      if(iosManual&&typeof m.manualValue==='string')setIOSName(m.manualValue,false);
+      const changed=clearRoom(m.room);
+      if(typeof m.manualValue==='string')setManualName(m.manualValue,false);
       sharedUpdate(iosManual?[]:Array.isArray(m.names)?m.names:[],m.capture===true);
-      diag('frame-context',{roomKnown:!!room,sharedNames:sharedNames.size,remoteCapture});
       if(changed){scheduleApply();broadcast(true);}else if(m.requestState===true)broadcast(true);
       if(m.capture===true&&!captureActive)wakeCapture();
     }else{
-      if(e.origin!==FRAME||!['state','diagnostics-result','capture-intent','manual-set'].includes(m.kind))return;
+      if(e.origin!==FRAME||!['state','capture-intent','manual-set'].includes(m.kind))return;
       const f=frames().find(el=>el.contentWindow===e.source);if(!f)return;
       if(clearRoom(hostRoom()))scheduleApply();
-      if(m.kind==='manual-set'){if(iosManual&&room&&m.room===room&&typeof m.value==='string')setIOSName(m.value,true);return;}
+      if(m.kind==='manual-set'){if(room&&m.room===room&&typeof m.value==='string')setManualName(m.value,true);return;}
       if(m.kind==='capture-intent'){
         if(!room)return;
-        try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,manualValue:iosManual?manualValue:undefined,requestState:true},FRAME);e.source.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
+        try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,manualValue,requestState:true},FRAME);e.source.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
         wakeCapture();return;
       }
-      if(m.kind==='diagnostics-result'){if(!iosManual&&room&&m.room===room){acceptFrameDiag(f,m.diagnostics);const area=document.getElementById(DIAG_PANEL)?.querySelector('textarea');if(area)area.value=report();}return;}
-      if(room&&m.room===room){frameStates.set(f,{room,at:Date.now(),names:!iosManual&&Array.isArray(m.names)?m.names.filter(validName).slice(0,100):[],capture:m.capture===true});updateFrameStates();diag('frame-state',{linkedFrames:frameStates.size,sharedNames:sharedNames.size,remoteCapture});}
-      try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,manualValue:iosManual?manualValue:undefined},FRAME);}catch(_){}
+      if(room&&m.room===room){frameStates.set(f,{room,at:Date.now(),names:!iosManual&&Array.isArray(m.names)?m.names.filter(validName).slice(0,100):[],capture:m.capture===true});updateFrameStates();}
+      try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,manualValue},FRAME);}catch(_){}
     }
   }
   let applying = false;
@@ -112,82 +109,16 @@
   let observer = null, observing=false, wakeUntil=0, wakeTimer=0, rafId=0;
   let fullScanPending = true;
   const dirtyRoots = new Set();
-  const DIAG_VERSION='0.2.27', DIAG_BUTTON='zeta-capture-user-mask-diagnostic-button', DIAG_PANEL='zeta-capture-user-mask-diagnostic-panel', DIAG_MENU='zeta-capture-user-mask-diagnostic-menu';
-  const diagEvents=[], diagFrames=new Map();
-  const diagStages=new Set(['start','room-change','frame-context','frame-state','frame-timeout','bridge-send','capture-open','capture-close','capture-click','save-click','no-room','no-name','no-root','scan','scan-error','restore','diag-open','watch-start','watch-stop','pre-capture-names','layout-fallback','manual-name','manual-clear','api-start','api-direct','api-page','api-found','api-empty','api-error']);
-  const diagKeys=['roomKnown','localCapture','remoteCapture','active','localNames','sharedNames','aliases','userBubbles','labels','logs','previews','controls','saveButtons','roots','masks','frameCount','linkedFrames','bridgeAgeMs','passes','matches','wrapped','rejectedLabels','loaderReady','scanRoots','manualNames','layoutChecked','layoutRight','layoutLeft','layoutAmbiguous','semanticLabels','observerActive','apiPending','apiAttempted','apiNames','httpStatus'];
-  let diagAttemptUntil=0,diagPasses=0,diagMatches=0,diagWrapped=0,diagRejected=0,diagScanRoots=0;
-  let diagLayout={checked:0,right:0,left:0,ambiguous:0,semantic:0};
-  function diagError(e){return ['Error','TypeError','SyntaxError','SecurityError','NotSupportedError','InvalidStateError','AbortError','ReferenceError','RangeError','QuotaExceededError'].includes(e?.name)?e.name:'Error';}
-  function cleanDiagFields(data){
-    const out={};
-    for(const k of diagKeys){const v=data?.[k];if(typeof v==='boolean')out[k]=v;else if(Number.isFinite(v))out[k]=Math.max(0,Math.min(1000000000,Math.round(v)));}
-    if(['ok','http','no-request','request-error','timeout','page-timeout','page-blocked','cancelled','unknown'].includes(data?.apiReason))out.apiReason=data.apiReason;
-    if(typeof data?.error==='string'&&/^[A-Za-z]{1,40}$/.test(data.error))out.error=data.error;
-    return out;
-  }
-  function diag(stage,data={}){
-    if(iosManual||!diagStages.has(stage))return;
-    const fields=cleanDiagFields(data),prev=diagEvents.at(-1);
-    if(prev?.stage===stage&&JSON.stringify(prev.data)===JSON.stringify(fields))return;
-    diagEvents.push({at:Date.now(),stage,data:fields});
-    if(diagEvents.length>60)diagEvents.shift();
-  }
-  function count(selector){try{return document.querySelectorAll(selector).length;}catch(_){return 0;}}
-  function diagSnapshot(){
-    let roots=0,local=false;try{roots=getCaptureRoots().length;local=localCaptureActive();}catch(_){}
-    return cleanDiagFields({roomKnown:!!room,localCapture:local,remoteCapture,active:captureActive,observerActive:observing,apiPending,apiAttempted,apiNames:apiSourceCount,localNames:userNames.size,sharedNames:sharedNames.size,manualNames:manualNames.size,layoutChecked:diagLayout.checked,layoutRight:diagLayout.right,layoutLeft:diagLayout.left,layoutAmbiguous:diagLayout.ambiguous,semanticLabels:diagLayout.semantic,aliases:sortedNames().length,userBubbles:count(USER),labels:count(LABEL),logs:count(LOG),previews:count(PREVIEW),controls:count(CONTROLS),saveButtons:count(SAVE),roots,masks:count('.'+MASK_CLASS),frameCount:frames().length,linkedFrames:frameStates.size,bridgeAgeMs:remoteAt?Date.now()-remoteAt:0,passes:diagPasses,matches:diagMatches,wrapped:diagWrapped,rejectedLabels:diagRejected,scanRoots:diagScanRoots,loaderReady:document.documentElement?.getAttribute('data-zeta-capture-user-mask-ios-loader')==='ready'});
-  }
-  function frameDiagPayload(){return {snapshot:diagSnapshot(),events:diagEvents.slice(-25)};}
-  function acceptFrameDiag(f,data){
-    if(!data||typeof data!=='object')return;
-    const events=Array.isArray(data.events)?data.events.slice(-25).filter(e=>diagStages.has(e?.stage)).map(e=>({stage:e.stage,data:cleanDiagFields(e.data)})):[];
-    diagFrames.set(f,{at:Date.now(),snapshot:cleanDiagFields(data.snapshot),events});
-  }
-  function report(){
-    const child=[...diagFrames.entries()].filter(([f,v])=>f.isConnected).map(([,v])=>({snapshot:v.snapshot,events:v.events}));
-    return JSON.stringify({version:DIAG_VERSION,context:inChatFrame?'iframe':'parent',sceneVersion:inChatFrame?(location.pathname.match(/^\/v(\d+)\//)?.[1]||'unknown'):null,environment:/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1?'iOS':/Android/.test(navigator.userAgent)?'Android':'desktop',snapshot:diagSnapshot(),events:diagEvents.map(e=>({stage:e.stage,data:e.data})),frames:child},null,2);
-  }
-  function ownDiag(el){return !!el?.closest?.('#'+DIAG_BUTTON+',#'+DIAG_PANEL+',#'+DIAG_MENU);}
-  function closeDiag(){document.getElementById(DIAG_PANEL)?.remove();}
-  function requestFrameDiagnostics(){if(!inChatFrame&&room)for(const f of frames())try{f.contentWindow.postMessage({type:CHANNEL,kind:'diagnostics-request',room},FRAME);}catch(_){}}
-  function showDiagnostics(){
-    if(iosManual){showNameInput();return;}
-    if(!document.body)return;
-    closeDiag();diag('diag-open');
-    const box=document.createElement('div');box.id=DIAG_PANEL;box.setAttribute('role','dialog');box.setAttribute('aria-label','이름 가리기 오류 진단');
-    box.style.cssText='position:fixed;top:12%;left:12px;right:12px;max-width:480px;max-height:80vh;overflow:auto;margin:auto;z-index:2147483647;background:#fff;color:#374151;border:1px solid #ddd;border-radius:12px;padding:14px;font:13px/1.5 system-ui;box-shadow:0 8px 32px #0003;';
-    const title=document.createElement('strong');title.textContent='이름 가리기 · 오류 진단';
-    const hint=document.createElement('div');hint.textContent='문제가 있는 방에서 캡처를 시도한 뒤 로그를 복사해 주세요. 이름과 대화 원문은 포함하지 않습니다.';hint.style.cssText='margin:6px 0;color:#6b7280;font-size:12px;';
-    const area=document.createElement('textarea');area.readOnly=true;area.style.cssText='display:block;width:100%;height:35vh;box-sizing:border-box;margin:8px 0;background:#f5f5f5;color:#374151;border:0;border-radius:6px;padding:8px;font:11px/1.4 monospace;';
-    const btn=(text,handler)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.style.cssText='border:0;background:#f1f3f5;color:#374151;border-radius:6px;padding:8px 12px;margin-right:6px;font:inherit';b.onclick=handler;return b;};
-    const refresh=()=>{area.value=report();requestFrameDiagnostics();};
-    const copy=btn('로그 복사',async()=>{area.value=report();try{await navigator.clipboard.writeText(area.value);copy.textContent='복사 완료';}catch(_){area.focus();area.select();try{if(document.execCommand('copy')){copy.textContent='복사 완료';return;}}catch(_){}copy.textContent='선택된 로그를 복사해 주세요';}});
-    const manual=document.createElement('input');manual.type='text';manual.autocomplete='off';manual.spellcheck=false;manual.maxLength=100;manual.placeholder='자동 인식 실패 시 본인 캐릭터 이름';manual.value=manualValue;
-    manual.setAttribute('aria-label','직접 가릴 이름');manual.style.cssText='width:100%;box-sizing:border-box;border:1px solid #ddd;border-radius:6px;padding:8px;color:#374151;background:#fff;font:inherit;margin:6px 0';
-    const manualHint=document.createElement('div');manualHint.textContent='직접 지정은 현재 방에서만 적용되며 새로고침하면 초기화됩니다. 입력한 이름은 오류 로그에 포함되지 않습니다.';manualHint.style.cssText='font-size:11px;color:#6b7280;margin:6px 0';
-    const setManual=()=>{
-      const value=normalizeText(manual.value);
-      if(!validName(value)){manualHint.textContent='가릴 이름을 입력해 주세요.';return;}
-      cancelNameLookup();restoreMasks();manualNames.clear();manualValue=value;addUserNameAliases(value,manualNames);
-      diag('manual-name',{manualNames:manualNames.size});fullScanPending=true;apply();broadcast(true);
-      manualHint.textContent='현재 방에 적용했어요. 캡처 화면에서 가려졌는지 확인해 주세요.';refresh();
-    };
-    const resetManual=()=>{
-      cancelNameLookup();apiAttempted=false;restoreMasks();manualNames.clear();manualValue='';manual.value='';diag('manual-clear');fullScanPending=true;apply();broadcast(true);
-      manualHint.textContent='직접 지정한 이름을 초기화했어요.';refresh();
-    };
-    const manualRow=document.createElement('div');manualRow.append(manual,btn('이름 적용',setManual),btn('직접 지정 해제',resetManual),manualHint);
-    box.append(title,hint,manualRow,area,copy,btn('새로 읽기',refresh),btn('닫기',closeDiag));document.body.append(box);refresh();
-  }
-  // iOS uses an explicitly detected or manually entered name. The parent is
-  // the room-scoped source of truth; no API requests or diagnostic collection.
-  function setIOSName(value,send){
-    if(!iosManual||!room||typeof value!=='string')return;
+  const NAME_BUTTON='zeta-capture-user-mask-name-button',NAME_PANEL='zeta-capture-user-mask-name-panel';
+  function ownUI(el){return !!el?.closest?.('#'+NAME_BUTTON+',#'+NAME_PANEL);}
+  function closeNameInput(){document.getElementById(NAME_PANEL)?.remove();}
+  // The parent holds the current room's manually selected name.
+  function setManualName(value,send){
+    if(!room||typeof value!=='string')return;
     const name=value.trim();
     if(name&&!validName(name))return;
     if(name!==manualValue){
-      restoreMasks();manualValue=name;manualNames.clear();
+      cancelNameLookup();if(!name)apiAttempted=false;restoreMasks();manualValue=name;manualNames.clear();
       if(name)addUserNameAliases(name,manualNames);
       fullScanPending=true;scheduleApply();
     }
@@ -198,62 +129,40 @@
   }
   function showNameInput(){
     if(!document.body||!room)return;
-    closeDiag();
-    const box=document.createElement('div');box.id=DIAG_PANEL;box.setAttribute('role','dialog');box.setAttribute('aria-label','가릴 이름 입력');
+    closeNameInput();
+    const box=document.createElement('div');box.id=NAME_PANEL;box.setAttribute('role','dialog');box.setAttribute('aria-label','가릴 이름 입력');
     box.style.cssText='position:fixed;top:16%;left:16px;right:16px;max-width:360px;margin:auto;z-index:2147483647;background:#fff;color:#374151;border:1px solid #ddd;border-radius:12px;padding:14px;font:14px/1.4 system-ui;box-shadow:0 8px 32px #0003;';
     const title=document.createElement('strong');title.textContent='가릴 이름';
-    const field=document.createElement('input');field.type='text';field.maxLength=100;field.autocomplete='off';field.spellcheck=false;field.placeholder='이름 입력';field.value=manualValue;field.setAttribute('aria-label','가릴 이름');
+    const field=document.createElement('input');field.type='text';field.maxLength=100;field.autocomplete='off';field.spellcheck=false;field.placeholder='이름 입력';field.value=manualValue||sortedNames()[0]||'';field.setAttribute('aria-label','가릴 이름');
     field.style.cssText='display:block;width:100%;box-sizing:border-box;margin:10px 0;padding:9px;border:1px solid #ddd;border-radius:7px;background:#fff;color:#374151;font:16px system-ui';
     const row=document.createElement('div');row.style.cssText='display:flex;gap:6px;justify-content:flex-end';
     const btn=(label,action)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='border:0;border-radius:7px;padding:8px 12px;background:#f1f3f5;color:#374151;font:inherit';b.onclick=action;return b;};
     const applyName=()=>{
       const value=field.value.trim();
       if(!validName(value)){field.setCustomValidity('가릴 이름을 입력해 주세요.');field.reportValidity();return;}
-      setIOSName(value,true);closeDiag();fullScanPending=true;apply();
+      setManualName(value,true);closeNameInput();fullScanPending=true;apply();
     };
     field.addEventListener('input',()=>field.setCustomValidity(''));
     field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();applyName();}});
     const applyButton=btn('적용',applyName);applyButton.style.background='#374151';applyButton.style.color='#fff';
-    row.append(btn('해제',()=>{setIOSName('',true);closeDiag();apply();}),btn('닫기',closeDiag),applyButton);
+    row.append(btn('해제',()=>{setManualName('',true);closeNameInput();apply();}),btn('닫기',closeNameInput),applyButton);
     box.append(title,field,row);document.body.append(box);
   }
-  function updateIOSUI(){
+  function updateNameUI(){
     if(!document.body)return;
     const active=!!room&&localCapture&&captureActive;
-    let b=document.getElementById(DIAG_BUTTON);
+    let b=document.getElementById(NAME_BUTTON);
     if(!active){
-      b?.remove();closeDiag();manualPrompted=false;return;
+      b?.remove();closeNameInput();manualPrompted=false;return;
     }
     if(!b){
-      b=document.createElement('button');b.id=DIAG_BUTTON;b.type='button';
+      b=document.createElement('button');b.id=NAME_BUTTON;b.type='button';
       b.style.cssText='position:fixed;right:12px;bottom:calc(102px + env(safe-area-inset-bottom));z-index:2147483645;border:1px solid #ddd;border-radius:8px;background:#fff;color:#374151;padding:7px 10px;font:12px system-ui;box-shadow:0 2px 8px #0001';
       b.onclick=showNameInput;document.body.append(b);
     }
-    const label=manualValue?'이름 변경':'이름 입력';if(b.textContent!==label)b.textContent=label;
-    if(!manualPrompted){manualPrompted=true;if(!manualValue&&!document.getElementById(DIAG_PANEL))showNameInput();}
+    const label=sortedNames().length?'이름 변경':'이름 입력';if(b.textContent!==label)b.textContent=label;
+    if(!manualPrompted&&!apiPending){manualPrompted=true;if(!sortedNames().length&&!document.getElementById(NAME_PANEL))showNameInput();}
   }
-  function updateDiagUI(){
-    if(iosManual){updateIOSUI();return;}
-    if(!document.body)return;
-    const active=!!room&&(captureActive||Date.now()<diagAttemptUntil);
-    let b=document.getElementById(DIAG_BUTTON);
-    if(active&&!b){
-      b=document.createElement('button');b.id=DIAG_BUTTON;b.type='button';b.textContent='이름 가리기 진단';
-      b.style.cssText='position:fixed;right:12px;bottom:calc(102px + env(safe-area-inset-bottom));z-index:2147483645;border:1px solid #ddd;border-radius:8px;background:#fff;color:#6b7280;padding:6px 9px;font:11px system-ui;box-shadow:0 2px 8px #0001';
-      b.onclick=showDiagnostics;document.body.append(b);
-    }else if(!active&&b)b.remove();
-    if(!room){document.getElementById(DIAG_MENU)?.remove();return;}
-    if(document.getElementById(DIAG_MENU))return;
-    const scope=document.querySelector('[data-sentry-component="ChatSidebar"]')||document.querySelector('[role="dialog"]:not(#'+DIAG_PANEL+')');
-    if(!scope)return;
-    const anchor=[...scope.querySelectorAll('button')].find(el=>!ownDiag(el)&&/^(대화 캡처|Capture chat)$/i.test(normalizeText(el.textContent)));
-    if(anchor&&!document.getElementById(DIAG_MENU)){
-      const menu=document.createElement('button');menu.id=DIAG_MENU;menu.type='button';menu.textContent='이름 가리기 오류 진단';menu.style.cssText='display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;opacity:.7;font:inherit;font-size:11px;padding:6px 12px';
-      menu.onclick=e=>{e.preventDefault();e.stopPropagation();showDiagnostics();};anchor.after(menu);
-    }
-  }
-
-
   function installStyle() {
     if (document.getElementById(STYLE_ID)) return;
 
@@ -285,7 +194,7 @@
   }
   function addUserNameAliases(name,target=userNames) {
     const normalized = normalizeText(name);
-    if (!validName(normalized)||target.size>=100&&!target.has(normalized)) {diagRejected++;return;}
+    if (!validName(normalized)||target.size>=100&&!target.has(normalized)) {return;}
 
     target.add(normalized);
 
@@ -315,13 +224,13 @@
     return validName(n)&&n.length<=48&&!/^(?:zeta|제타|\{\{\s*user\s*\}\}|캐릭터|character|프로필 이미지|profile image|(?:오전|오후)?\s*\d{1,2}:\d{2}|https?:.*|data:.*|blob:.*)$/iu.test(n)?n:'';
   }
   function readNameLabel(el){
-    if(!el||el.closest(NAME_SKIP)||ownDiag(el))return '';
+    if(!el||el.closest(NAME_SKIP)||ownUI(el))return '';
     let source=el;
     if(el.querySelector('.'+MASK_CLASS)){source=el.cloneNode(true);source.querySelectorAll('.'+MASK_CLASS).forEach(mask=>mask.replaceWith(mask.dataset.zetaCaptureOriginal||''));}
     return cleanDetectedName(source.textContent);
   }
   function readAvatarName(img){
-    if(!img||img.closest(NAME_SKIP)||ownDiag(img))return '';
+    if(!img||img.closest(NAME_SKIP)||ownUI(img))return '';
     const alt=normalizeText(img.getAttribute('alt'));
     const match=alt.match(/^(.+?)\s*(?:캐릭터\s*)?프로필\s*이미지$/u)||alt.match(/^profile\s+image\s+of\s+(.+)$/iu);
     return cleanDetectedName(match?.[1]||'');
@@ -362,11 +271,11 @@
       // Manual edits always win; ambiguous automatic results require input.
       if(manualValue||manualPrompted)return;
       const names=discoverDomNames();
-      if(names.length===1)setIOSName(names[0],true);
+      if(names.length===1)setManualName(names[0],true);
       return;
     }
-    diagLayout={checked:0,right:0,left:0,ambiguous:0,semantic:0};
-    for(const name of discoverDomNames()){addUserNameAliases(name);diagLayout.semantic++;}
+    if(manualValue)return;
+    for(const name of discoverDomNames())addUserNameAliases(name);
   }
 
   // Shared by the normal script and the isolated iOS page helper. No tokens,
@@ -449,29 +358,24 @@
     if(iosManual||inChatFrame||stopped||!captureActive||!room||apiAttempted||sortedNames().length)return;
     apiAttempted=true;apiPending=true;
     const id=room,epoch=++apiEpoch,ctrl=new AbortController();apiAbort=ctrl;
-    diag('api-start',{apiPending:true});
     let timer=0;
     try{
       const request=findNameRequest(id);
       let result;
       if(request){
-        diag('api-direct');
         result=await Promise.race([readNames(request,id,ctrl.signal,extractApiNames),new Promise(resolve=>{timer=setTimeout(()=>{ctrl.abort();resolve({names:[],reason:'timeout'});},8000);})]);
       }else{
-        diag('api-page');result=await requestNamesInPage(id,ctrl.signal);
+        result=await requestNamesInPage(id,ctrl.signal);
       }
       if(stopped||epoch!==apiEpoch||room!==id||hostRoom()!==id||!captureActive)return;
       const names=Array.isArray(result?.names)?result.names.filter(validName).slice(0,10):[];
       apiSourceCount=names.length;
       for(const name of names)addUserNameAliases(name);
-      const reason=['ok','http','no-request','request-error','timeout','page-timeout','page-blocked','cancelled'].includes(result?.reason)?result.reason:'unknown';
-      diag(names.length?'api-found':'api-empty',{apiNames:names.length,httpStatus:Number(result?.status)||0,apiReason:reason});
       if(names.length){fullScanPending=true;broadcast(true);scheduleApply();}
     }catch(e){
-      if(epoch===apiEpoch)diag('api-error',{error:diagError(e)});
     }finally{
       clearTimeout(timer);
-      if(epoch===apiEpoch){apiPending=false;apiAbort=null;updateDiagUI();}
+      if(epoch===apiEpoch){apiPending=false;apiAbort=null;updateNameUI();}
     }
   }
 
@@ -480,7 +384,7 @@
   }
 
   function sortedNames() {
-    return [...new Set(iosManual?[...manualNames]:[...manualNames,...userNames,...sharedNames])]
+    return [...new Set(manualValue||iosManual?[...manualNames]:[...userNames,...sharedNames])]
       .filter(Boolean)
       .sort((a, b) => b.length - a.length);
   }
@@ -511,7 +415,7 @@
       NodeFilter.SHOW_TEXT,
       {
         acceptNode(node) {
-          if (!node.parentElement || node.parentElement.closest('.'+MASK_CLASS+',script,style,noscript,textarea,input,select,option,[contenteditable="true"],svg') || ownDiag(node.parentElement)) return NodeFilter.FILTER_REJECT;
+          if (!node.parentElement || node.parentElement.closest('.'+MASK_CLASS+',script,style,noscript,textarea,input,select,option,[contenteditable="true"],svg') || ownUI(node.parentElement)) return NodeFilter.FILTER_REJECT;
 
           const value = node.nodeValue || '';
           pattern.lastIndex = 0;
@@ -552,7 +456,7 @@
         frag.appendChild(mask);
 
         lastIndex = match.index + matched.length;
-        changed = true;diagMatches++;diagWrapped++;
+        changed = true;
       }
 
       if (!changed) continue;
@@ -576,7 +480,6 @@
   function restoreMasks() {
     const masks = document.querySelectorAll(`.${MASK_CLASS}`);
     if (!masks.length) return;
-    diag('restore',{masks:masks.length});
 
     applying = true;
     try {
@@ -590,7 +493,7 @@
   }
 
   function apply(){
-    try{applyInternal();}catch(e){diag('scan-error',{error:diagError(e)});console.warn('[캡처 이름 가리기] 진단',diagError(e));}finally{try{updateDiagUI();}catch(_){}}
+    try{applyInternal();}catch(_){}finally{try{updateNameUI();}catch(_){}}
   }
   function applyInternal() {
     scheduled = false;rafId=0;
@@ -598,10 +501,9 @@
     if (applying) return;
 
     if(!inChatFrame&&clearRoom(hostRoom()))broadcast(true);
-    if(!room){diag('no-room',{roomKnown:false});if(Date.now()>=wakeUntil)stopWatching();return;}
+    if(!room){if(Date.now()>=wakeUntil)stopWatching();return;}
     const wasActive = captureActive;
     localCapture=localCaptureActive();captureActive=localCapture||remoteCapture;
-    if(wasActive!==captureActive)diag(captureActive?'capture-open':'capture-close',{active:captureActive,localCapture,remoteCapture});
     if (!captureActive) {
       if(wasActive){restoreMasks();cancelNameLookup();apiAttempted=false;}
       broadcast();
@@ -616,7 +518,7 @@
     if((!iosManual||localCapture)&&(!wasActive||needNames)){const previousNameCount=userNames.size;needNames=false;collectUserNames();if(userNames.size!==previousNameCount)fullScanPending=true;}
     broadcast();
     if(iosManual&&!manualNames.size){fullScanPending=true;return;}
-    if (!userNames.size&&!sharedNames.size&&!manualNames.size) {diag('no-name',{userBubbles:count(USER),labels:count(LABEL),localNames:userNames.size,sharedNames:sharedNames.size});fullScanPending=true;void lookupNames();return;}
+    if (!userNames.size&&!sharedNames.size&&!manualNames.size) {fullScanPending=true;void lookupNames();return;}
 
     applying = true;
     try {
@@ -624,10 +526,7 @@
       dirtyRoots.clear();
       fullScanPending = false;
       const pattern = maskPattern();
-      diagPasses++;diagMatches=0;diagWrapped=0;diagScanRoots=roots.length;
-      if(!roots.length)diag('no-root',{roots:0,logs:count(LOG),previews:count(PREVIEW)});
       roots.filter(root => !roots.some(other => other !== root && other.contains(root))).forEach(root => wrapMatchesInRoot(root, pattern));
-      diag('scan',{scanRoots:diagScanRoots,matches:diagMatches,wrapped:diagWrapped,masks:count('.'+MASK_CLASS),aliases:sortedNames().length});
     } finally {
       applying = false;
       observer?.takeRecords();
@@ -648,7 +547,7 @@
   function stopWatching(){
     clearTimeout(wakeTimer);wakeTimer=0;wakeUntil=0;
     if(!observing)return;
-    observer?.disconnect();observing=false;diag('watch-stop',{observerActive:false});
+    observer?.disconnect();observing=false;
   }
   function watchCapture(){
     if(stopped||observing||!document.documentElement)return;
@@ -658,8 +557,8 @@
       let frameChanged=false;
       for(const rec of records){
         const el=rec.target instanceof Element?rec.target:rec.target.parentElement;
-        if(!el||ownDiag(el)||el.closest('.'+MASK_CLASS))continue;
-        const changed=rec.type==='childList'?[...rec.addedNodes,...rec.removedNodes].filter(n=>n instanceof Element&&!ownDiag(n)):[];
+        if(!el||ownUI(el)||el.closest('.'+MASK_CLASS))continue;
+        const changed=rec.type==='childList'?[...rec.addedNodes,...rec.removedNodes].filter(n=>n instanceof Element&&!ownUI(n)):[];
         if(!inChatFrame&&(el.matches('iframe')||changed.some(n=>relevant(n,'iframe'))))frameChanged=true;
         const captureChange=el.matches(captureMarkers)||!!el.closest(captureMarkers)||changed.some(n=>relevant(n,captureMarkers))||(rec.type==='attributes'&&!!el.querySelector(captureMarkers));
         if(captureChange){needNames=true;scheduleApply();continue;}
@@ -670,13 +569,13 @@
       if(frameChanged){updateFrameStates();broadcast(true);scheduleApply();}
     });
     observer.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','hidden','aria-hidden','aria-label','data-testid','data-sentry-component','src']});
-    observing=true;diag('watch-start',{observerActive:true});
+    observing=true;
   }
   function wakeCapture(){
     if(stopped)return;
     // Discover names before capture mode replaces the ordinary chat DOM.
     // This runs only on an explicit capture action, never during ordinary chat.
-    if(!captureActive&&room&&(!iosManual||inChatFrame)){try{collectUserNames();diag('pre-capture-names',{localNames:userNames.size,aliases:sortedNames().length});broadcast();}catch(e){diag('scan-error',{error:diagError(e)});}}
+    if(!captureActive&&room&&(!iosManual||inChatFrame)){try{collectUserNames();broadcast();}catch(_){}}
     // Temporary observation only after an explicit capture action, to catch asynchronous UI mounting.
     needNames=true;fullScanPending=true;
     if(!captureActive){wakeUntil=Date.now()+3000;watchCapture();clearTimeout(wakeTimer);wakeTimer=setTimeout(()=>{wakeTimer=0;if(!captureActive)stopWatching();},3050);}
@@ -685,7 +584,7 @@
   function signalCaptureIntent(){
     // One event per capture click. No polling and no relaying the received event again.
     if(inChatFrame){try{window.parent.postMessage({type:CHANNEL,kind:'capture-intent',room},HOST);}catch(_){}}
-    else if(room)for(const f of frames())try{f.contentWindow.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,manualValue:iosManual?manualValue:undefined,requestState:true},FRAME);f.contentWindow.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
+    else if(room)for(const f of frames())try{f.contentWindow.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,manualValue,requestState:true},FRAME);f.contentWindow.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
   }
   function captureEntry(target){
     const el=target.closest('button,[role="button"],[role="menuitem"],a,[data-testid],[aria-label]');
@@ -696,19 +595,17 @@
     return /^(대화\s*캡처|캡처|채팅\s*캡처|Capture(?: chat| conversation| messages)?)$/i.test(text)||/^(대화\s*캡처|캡처|채팅\s*캡처|Capture(?: chat| conversation| messages)?)$/i.test(label)||/^(?:chat-)?capture(?:-mode|-chat|-button|-menu|-start|-messages)?$/i.test(test);
   }
   function start(){
-    diag('start',{roomKnown:!!room});
     // One initial check handles reloads inside an already open capture screen.
     apply();
 
     window.addEventListener('message',bridge,{signal:life.signal});
     if(!inChatFrame)document.addEventListener('load',e=>{
       if(e.target instanceof HTMLIFrameElement&&isScene(e.target)){
-        frameStates.delete(e.target);diagFrames.delete(e.target);updateFrameStates();broadcast(true);
+        frameStates.delete(e.target);updateFrameStates();broadcast(true);
       }
     },{capture:true,signal:life.signal});
     window.addEventListener('popstate',()=>{if(!inChatFrame&&clearRoom(hostRoom()))broadcast(true);if(captureActive||observing)scheduleApply();},{signal:life.signal});
     broadcast(true);
-    
     window.addEventListener('pageshow',()=>{if(captureActive||localCaptureActive())scheduleApply();},{capture:true,signal:life.signal});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden&&captureActive)scheduleApply();},{capture:true,signal:life.signal});
 
@@ -716,19 +613,15 @@
       'click',
       event => {
         const target = event.target instanceof Element ? event.target : null;
-        if (!target||ownDiag(target)) return;
+        if (!target||ownUI(target)) return;
 
         if(!inChatFrame&&clearRoom(hostRoom()))broadcast(true);
         if(target.closest(SAVE)){
-          diag('save-click');closeDiag();document.getElementById(DIAG_BUTTON)?.remove();
-          fullScanPending=true;needNames=true;try{applyInternal();}catch(e){diag('scan-error',{error:diagError(e)});}
-          if(!sortedNames().length){event.preventDefault();event.stopImmediatePropagation();showDiagnostics();if(!iosManual)console.warn('[캡처 이름 가리기] 사용자 이름 미확인. 이름을 지정하고 다시 저장하세요.');}
+          closeNameInput();document.getElementById(NAME_BUTTON)?.remove();
+          fullScanPending=true;needNames=true;try{applyInternal();}catch(_){}
+          if(!sortedNames().length){event.preventDefault();event.stopImmediatePropagation();showNameInput();}
         }else if(captureEntry(target)){
-          diagAttemptUntil=Date.now()+60000;diag('capture-click');wakeCapture();if(!captureActive)signalCaptureIntent();
-          if(!iosManual){clearTimeout(diagTimer);diagTimer=setTimeout(updateDiagUI,60000);}
-        }else if(!iosManual&&!captureActive){
-          const button=target.closest('button');
-          if(button?.matches('[aria-haspopup],[aria-label*="menu" i],[aria-label*="메뉴"],[data-testid*="sidebar" i]'))setTimeout(()=>{if(!stopped)updateDiagUI();},180);
+          wakeCapture();if(!captureActive)signalCaptureIntent();
         }
       },
       {capture:true,signal:life.signal}
@@ -738,8 +631,8 @@
   if (lifecycle) lifecycle.onStop(() => {
     stopped = true;
     life.abort();
-    clearTimeout(diagTimer);cancelNameLookup();stopWatching();if(rafId)cancelAnimationFrame(rafId);
-    closeDiag();document.getElementById(DIAG_BUTTON)?.remove();document.getElementById(DIAG_MENU)?.remove();
+    cancelNameLookup();stopWatching();if(rafId)cancelAnimationFrame(rafId);
+    closeNameInput();document.getElementById(NAME_BUTTON)?.remove();
     observer?.disconnect();
     restoreMasks();
     dirtyRoots.clear();
