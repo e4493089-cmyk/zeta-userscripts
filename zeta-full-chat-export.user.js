@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Full Chat Export
 // @namespace    zeta-personal-tools
-// @version      0.3.24
+// @version      0.3.25
 // @description  Zeta 대화 전체 또는 책갈피 사이 구간을 Markdown/TXT로 저장합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -1115,13 +1115,43 @@
     return Math.max(min, Math.min(max, value));
   }
 
+  // The scene iframe is underneath the host page's header. Its own z-index
+  // cannot escape the iframe stacking context, so reserve a real safe area.
+  function headerSafeTop() {
+    let bottom = 0;
+    if (inChatFrame) {
+      const css = getComputedStyle(document.documentElement);
+      const px = (key, fallback) => {
+        const raw = css.getPropertyValue(key).trim();
+        const value = /^\d+(?:\.\d+)?px$/.test(raw) ? parseFloat(raw) : fallback;
+        return Math.max(0, Math.min(120, value));
+      };
+      bottom = Math.max(52, px('--header-below-safe-area', 52), px('--top-band-row-height', 52)) +
+        Math.max(px('--safe-area-inset-top', 0), px('--top-band-padding-top', 0));
+    }
+    const selector = '[data-testid="scene-header"],[data-sentry-component="CaptureModeHeader"],header:has([data-testid="chat-header-model"]),header:has([data-testid="chat-header-profile"]),header:has([data-testid^="capture-mode-header-"]),header:has([aria-label="Save captured image"])';
+    for (const el of document.querySelectorAll(selector)) {
+      if (el.closest('[hidden],[inert],[aria-hidden="true"],.opacity-0')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.top > 100 || r.bottom <= 0 || r.height < 16 || r.height > 180 || r.width < window.innerWidth * .5 || getComputedStyle(el).visibility === 'hidden') continue;
+      bottom = Math.max(bottom, r.bottom);
+    }
+    return Math.ceil(bottom) + BUTTON_MARGIN;
+  }
+
   function buttonLimits(button) {
+    const bottom = Math.max(BUTTON_MARGIN, window.innerHeight - button.offsetHeight - BUTTON_MARGIN);
     return {
       left: BUTTON_MARGIN,
-      top: BUTTON_MARGIN,
+      top: Math.min(headerSafeTop(), bottom),
       right: Math.max(BUTTON_MARGIN, window.innerWidth - button.offsetWidth - BUTTON_MARGIN),
-      bottom: Math.max(BUTTON_MARGIN, window.innerHeight - button.offsetHeight - BUTTON_MARGIN)
+      bottom
     };
+  }
+
+  function viewportKey(button) {
+    const limits = buttonLimits(button);
+    return [window.innerWidth, window.innerHeight, limits.top, limits.bottom, limits.right].join(':');
   }
 
   function placeExportMenu() {
@@ -1133,9 +1163,10 @@
     const height = menu.offsetHeight;
     const left = clampPosition(rect.right - width, BUTTON_MARGIN,
       Math.max(BUTTON_MARGIN, window.innerWidth - width - BUTTON_MARGIN));
-    const preferredTop = rect.top - height - 8 >= BUTTON_MARGIN
+    const safeTop = Math.min(headerSafeTop(), Math.max(BUTTON_MARGIN, window.innerHeight - height - BUTTON_MARGIN));
+    const preferredTop = rect.top - height - 8 >= safeTop
       ? rect.top - height - 8 : rect.bottom + 8;
-    const top = clampPosition(preferredTop, BUTTON_MARGIN,
+    const top = clampPosition(preferredTop, safeTop,
       Math.max(BUTTON_MARGIN, window.innerHeight - height - BUTTON_MARGIN));
     menu.style.setProperty('left', left + 'px');
     menu.style.setProperty('top', top + 'px');
@@ -1149,7 +1180,7 @@
     button.style.setProperty('top', clampPosition(top, limits.top, limits.bottom) + 'px');
     button.style.setProperty('right', 'auto');
     button.style.setProperty('bottom', 'auto');
-    button.dataset.zfceViewport = window.innerWidth + 'x' + window.innerHeight;
+    button.dataset.zfceViewport = viewportKey(button);
     placeExportMenu();
   }
 
@@ -1304,9 +1335,15 @@
     const hidden = !visibleChatPage();
     const exportButton = document.getElementById(BUTTON_ID);
     exportButton.hidden = hidden;
-    if (buttonPosition && !exportButton.classList.contains('zfce-dragging') &&
-        exportButton.dataset.zfceViewport !== window.innerWidth + 'x' + window.innerHeight) {
-      restoreExportButton(exportButton);
+    if (!hidden && !exportButton.classList.contains('zfce-dragging') &&
+        exportButton.dataset.zfceViewport !== viewportKey(exportButton)) {
+      if (buttonPosition) restoreExportButton(exportButton);
+      else {
+        const rect = exportButton.getBoundingClientRect(), limits = buttonLimits(exportButton);
+        if (rect.top < limits.top || rect.bottom > window.innerHeight - BUTTON_MARGIN) {
+          placeExportButton(exportButton, rect.left, rect.top);
+        } else exportButton.dataset.zfceViewport = viewportKey(exportButton);
+      }
     }
     if (hidden) document.getElementById(MENU_ID).hidden = true;
     else placeExportMenu();
