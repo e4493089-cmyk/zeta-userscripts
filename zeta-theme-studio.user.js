@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.49
+// @version      1.1.50
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -17,7 +17,7 @@
 (function bootstrap(){
 'use strict';
 const roots=['https://zeta-ai.io','https://www.zeta-ai.io'],frameOrigin='https://frame.pingpong.ai',channel='zts-frame-ready-v1',frame=location.origin===frameOrigin;
-const validPath=p=>/^\/v[12]\/(?:index\.html)?\/?$/.test(p);
+const validPath=p=>/^\/v\d+\/(?:index\.html)?\/?$/.test(p);
 if(frame?window===top||!validPath(location.pathname):window!==top||!roots.includes(location.origin))return;
 const root=document.documentElement;if(!root){setTimeout(bootstrap,25);return;}
 const marker='data-zts-frame-bootstrap';if(root.hasAttribute(marker))return;root.setAttribute(marker,'');
@@ -11145,7 +11145,7 @@ function syncFonts(){
  return fontLoadTask;
 }
 function installAssets(){syncBackground();const pending=syncFonts();schedulePaint();return pending;}
-function frameElements(includeHidden=false){return [...document.querySelectorAll('iframe')].filter(f=>{try{return new URL(f.src,location.href).origin===FRAME&&/^\/v[12]\/(?:index\.html)?\/?$/.test(new URL(f.src,location.href).pathname)&&(includeHidden||(!f.hidden&&f.getAttribute('aria-hidden')!=='true'&&getComputedStyle(f).display!=='none'&&getComputedStyle(f).visibility!=='hidden'&&f.getClientRects().length>0));}catch{return false;}});}
+function frameElements(includeHidden=false){return [...document.querySelectorAll('iframe')].filter(f=>{try{return new URL(f.src,location.href).origin===FRAME&&/^\/v\d+\/(?:index\.html)?\/?$/.test(new URL(f.src,location.href).pathname)&&(includeHidden||(!f.hidden&&f.getAttribute('aria-hidden')!=='true'&&getComputedStyle(f).display!=='none'&&getComputedStyle(f).visibility!=='hidden'&&f.getClientRects().length>0));}catch{return false;}});}
 const sentAssets=new WeakMap(),sentRoomAvatars=new WeakMap();
 function sendState(target){
  try{const payload={type:CHANNEL,action:'state',config};const previous=sentAssets.get(target);if(!previous||!sameAssetList(previous,assets))payload.assets=assets;target.postMessage(payload,FRAME);if(payload.assets)sentAssets.set(target,assets.slice());}
