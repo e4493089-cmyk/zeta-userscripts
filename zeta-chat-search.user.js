@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Zeta Chat Search
 // @namespace    zeta-chat-search
-// @version      0.3.14
+// @version      0.3.15
 // @description  대화창 안에서 지난 대화를 검색합니다. 읽은 대화는 브라우저에 색인해 두고 다음부터는 다시 훑지 않습니다.
 // @match        https://zeta-ai.io/*
-// @match        https://frame.pingpong.ai/v1/index.html
+// @match        https://frame.pingpong.ai/v*/index.html
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-chat-search.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-chat-search.user.js
 // @run-at       document-start
@@ -14,10 +14,16 @@
 (async () => {
   'use strict';
 
+  function isVersionedSceneUrl(raw) {
+    try { const u = new URL(raw, location.href); return u.origin === 'https://frame.pingpong.ai' && /^\/v\d+\/index\.html$/.test(u.pathname); } catch (_) { return false; }
+  }
+
+
   const inChatFrame = location.origin === 'https://frame.pingpong.ai';
   let frameRoomId = '';
   const contextChannel = 'zcs-room-context';
   let pendingFrameJump = '';
+  if (inChatFrame && !/^\/v\d+\/index\.html$/.test(location.pathname)) return;
   if (inChatFrame) {
     if (new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io' || window.parent === window) return;
     frameRoomId = await new Promise(resolve => {
@@ -38,7 +44,7 @@
     });
   } else if (location.origin === 'https://zeta-ai.io' && window === window.top) {
     window.addEventListener('message', event => {
-      const frame = [...document.querySelectorAll('iframe')].find(frame => frame.contentWindow === event.source && frame.src.startsWith('https://frame.pingpong.ai/v1/index.html'));
+      const frame = [...document.querySelectorAll('iframe')].find(frame => frame.contentWindow === event.source && isVersionedSceneUrl(frame.src));
       const roomId = location.pathname.match(/\/rooms\/([^/?#]+)/)?.[1];
       if (frame && roomId && event.origin === 'https://frame.pingpong.ai' && event.data?.type === contextChannel) {
         if (event.data.exportId && typeof event.data.exportText === 'string' && event.data.roomId === roomId) {
@@ -79,7 +85,7 @@
 
   if (window.top !== window.self && !inChatFrame) return;
 
-  const SCRIPT_VERSION = '0.3.13';
+  const SCRIPT_VERSION = '0.3.15';
   window.__zetaChatSearchVersion = SCRIPT_VERSION;
 
   const MENU_ROW_ID = 'zeta-chat-search-menu';
