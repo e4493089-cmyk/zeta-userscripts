@@ -60,6 +60,12 @@ const fields = {
   DIAG_ENUMS.outcome=["running","returned","success","error","blocked","idle","review","saved","manual-draft","stale-draft","busy","ready","cancelled","not-ready","unknown"];
   DIAG_ENUMS.blocker=["initial-in-progress","draft-stale","draft-review","draft-manual","initial-required","api-key-missing","auto-disabled","narrative-stale","source-mismatch","no-new-turns","interval-not-reached","busy","none"];
   DIAG_ENUMS.draftFormat=["narrative-api","narrative-manual","manual-json","text","other","none"];
+  for(const k of ["textParts","nonTextParts","emptyParts","invalidPositionParts","invalidSpeakerParts","metadataParts","markerParts","inlineSpeakerParts","baseRefsCount","summaryFloor","reviewCount","segmentChars"])DIAG_NUMERIC.add(k);
+  for(const k of ["multiBlocked","hasCyoa","hasVoice","hasSnapshot","hasFacialImage","hasPlugins","qualitySuspect"])DIAG_BOOLEAN.add(k);
+  DIAG_ENUMS.carrierReject=["no-content","reply-attachment","non-text","empty-text","internal-marker","inline-speaker","position","speaker","part-metadata","multi-disabled","multi-blocked","unknown"];
+  DIAG_ENUMS.reason.push("summary-too-short","backup-missing","initial-build-active","no-source-turns","script-range-error");
+  DIAG_EVENTS.add("carrier-shape");
+  DIAG_EVENTS.add("summary-quality");
   DIAG_ENUMS.probe=["state","settings","journal","room-log","injection","storage","keys","cloud","cloud-status","frames"];
   function diagnosticRecord(input){
     const out={};if(!input||typeof input!=="object"||Array.isArray(input))return out;
