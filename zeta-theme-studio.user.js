@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.51
+// @version      1.1.52
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -10926,7 +10926,7 @@ function enqueueThemeSave(){
  return saveQueue;
 }
 function save(){clearTimeout(saveTimer);saveTimer=setTimeout(enqueueThemeSave,350);}
-const chat=':is([role="log"][aria-label="Chat messages"],[data-sentry-component="BodyView"],[data-capture-page])';
+const chat=':is([role="log"][aria-label="Chat messages"],[data-sentry-component="BodyView"],[data-capture-page],[data-testid="intro-preview-scroll"])';
 const U=':is([data-sentry-component="RightTextContent"] [data-sentry-component="ChatBubbleContainer"],.message-context-menu-trigger.bg-bubble-user,.self-end[class*="rounded-l-xl"])';
 const C=':is([data-sentry-component="LeftTextContent"] [data-sentry-component="ChatBubbleContainer"],.message-context-menu-trigger.self-start.bg-gray-sub1,.self-start.bg-white)';
 const B=`:is(${U},${C})`;
@@ -10936,91 +10936,82 @@ const PROFILE_PICKER_CONTENT=':is(.kt-profile-picker,[data-key="player-character
 const AV=':is([data-sentry-component="LeftProfile"],[data-sentry-component="RightProfile"],[data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button.shrink-0:has(>img.rounded-full),.shrink-0:has(>img.rounded-full)):not('+PROFILE_PICKER_CONTENT+')';
 const AV_IMG=`:is(${AV} img,img${AV})`;
 
-// Local-only character avatar, one image per chat room, stored separately from theme presets.
-let roomAvatarKey=null,roomAvatarRecord=null,renderedRoomAvatar=null,roomAvatarURL='',roomAvatarToken='',roomAvatarLoading=false,roomAvatarRead=0;
+// Local avatar overrides are keyed by room and character ID; legacy shared images remain editable.
+let roomAvatarKey=null,roomAvatarRecord=null,renderedRoomAvatar=null,roomAvatarURL='',roomAvatarLoading=false,roomAvatarRead=0;
+let avatarRoster=[],avatarSelection='',avatarURLs=[];
 const ROOM_AVATAR_STYLE='zts-room-avatar-style';
-function currentRoomAvatarKey(path=location.pathname){
- const match=/^\/[^/]+\/rooms\/([^/]+)\/?$/.exec(path);
- return match?'avatar:room:'+match[1]:null;
+function currentRoomAvatarKey(path=location.pathname){const m=/^\/[^/]+\/rooms\/([^/]+)\/?$/.exec(path);return m?'avatar:room:'+m[1]:null;}
+function validRoomAvatar(a){return !!a&&typeof a.token==='string'&&a.blob instanceof Blob&&a.blob.size>0&&a.blob.size<=8*1024*1024&&/^image\/(png|jpeg|webp|gif)$/.test(a.blob.type);}
+function avatarEntries(record){
+ if(validRoomAvatar(record))return [{...record,characterId:'*',characterName:'기존 공통 사진'}];
+ return Array.isArray(record?.entries)?record.entries.filter(a=>validRoomAvatar(a)&&/^(?:\*|[A-Za-z0-9_-]{1,100})$/.test(a.characterId)).slice(0,100):[];
 }
-function validRoomAvatar(a){return !!a&&typeof a.token==='string'&&a.token.length>0&&a.blob instanceof Blob&&a.blob.size>0&&a.blob.size<=8*1024*1024&&/^image\/(png|jpeg|webp|gif)$/.test(a.blob.type);}
 function showRoomAvatar(record){
- const a=validRoomAvatar(record)?record:null,token=a?.token||'';
- renderedRoomAvatar=a;
+ renderedRoomAvatar=record;
+ avatarURLs.forEach(u=>URL.revokeObjectURL(u));avatarURLs=[];roomAvatarURL='';
  let style=document.getElementById(ROOM_AVATAR_STYLE);
- const unchanged=token===roomAvatarToken&&!!roomAvatarURL===!!a;
- if(unchanged&&(!a||style))return;
- if(!unchanged){
-  const previous=roomAvatarURL;
-  roomAvatarURL=a?URL.createObjectURL(a.blob):'';roomAvatarToken=token;
-  if(previous)URL.revokeObjectURL(previous);
+ const rules=[],root='html.zts-enabled.zts-enabled.zts-enabled '+chat+' ';
+ for(const a of avatarEntries(record).sort((a,b)=>(a.characterId==='*'?-1:0)-(b.characterId==='*'?-1:0))){
+  const url=URL.createObjectURL(a.blob);avatarURLs.push(url);
+  if(a.characterId===avatarSelection)roomAvatarURL=url;
+  // ID comes from the observed profile-image URL, not an editable display name.
+  const selector=a.characterId==='*'?root+'button.shrink-0 > img.rounded-full[src*="/profile-image/"]':root+'button.shrink-0 > img.rounded-full[src*="/profile-image/"][src*="/'+a.characterId+'/"]';
+  rules.push(selector+'{content:url("'+url+'")!important;object-fit:cover!important;object-position:center!important;}');
  }
- if(!roomAvatarURL){style?.remove();return;}
- // Chromium and Safari reject nested :has(). Keep legacy rows and match the v2 left avatar directly.
- const left=':is([data-sentry-component="LeftMessage"],[data-sentry-component="LeftContentView"],.flex:has(> [data-sentry-component="LeftTextContent"]))';
- const sceneLeftAvatar='.flex.flex-row.items-start:not(.ml-auto):has(> .flex-col .message-context-menu-trigger.self-start.bg-gray-sub1) > button.shrink-0 > img.rounded-full';
- const av=':is([data-sentry-component="ChatProfile"],[data-testid="message-avatar"],button.shrink-0:has(>img.rounded-full),.shrink-0:has(>img.rounded-full)):not('+PROFILE_PICKER_CONTENT+')';
- const root='html.zts-enabled.zts-enabled.zts-enabled '+chat+' ';
- const excluded=':not('+B+' *):not([data-sentry-component="RightProfile"] *):not([data-sentry-component="RightTextContent"] *):not('+PROFILE_PICKER_CONTENT+')';
- const selectors=[root+'[data-sentry-component="LeftProfile"] img',root+'img[data-sentry-component="LeftProfile"]',root+left+' '+av+' img',root+left+' img[data-testid="message-avatar"]',root+left+' > img.rounded-full',root+sceneLeftAvatar].map(q=>q+excluded);
+ if(!rules.length){style?.remove();return;}
  if(!style){style=document.createElement('style');style.id=ROOM_AVATAR_STYLE;document.documentElement.append(style);}
- style.textContent=selectors.join(',')+'{content:url("'+roomAvatarURL+'")!important;object-fit:cover!important;object-position:center!important;}';
+ style.textContent=rules.join('\n');
 }
-async function readRoomAvatar(key){
- const database=await db();
- return new Promise((resolve,reject)=>{const req=database.transaction('data').objectStore('data').get(key);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
-}
-async function writeRoomAvatar(key,value){
- const database=await db();
- return new Promise((resolve,reject)=>{const tx=database.transaction('data','readwrite'),store=tx.objectStore('data');if(value)store.put(value,key);else store.delete(key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('프로필 사진 저장을 완료하지 못했어요.'));});
-}
-function syncRoomAvatar(record){
- roomAvatarRecord=validRoomAvatar(record)?record:null;showRoomAvatar(roomAvatarRecord);
- frameElements().forEach(f=>sendRoomAvatar(f.contentWindow));
-}
+async function readRoomAvatar(key){const database=await db();return new Promise((resolve,reject)=>{const r=database.transaction('data').objectStore('data').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+async function writeRoomAvatar(key,value){const database=await db();return new Promise((resolve,reject)=>{const tx=database.transaction('data','readwrite'),st=tx.objectStore('data');if(value)st.put(value,key);else st.delete(key);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('프로필 사진 저장 실패'));});}
+function syncRoomAvatar(record){roomAvatarRecord=record;showRoomAvatar(record);frameElements().forEach(f=>sendRoomAvatar(f.contentWindow));}
 function refreshRoomAvatar(){
- if(!TOP)return;
- const key=currentRoomAvatarKey();if(key===roomAvatarKey)return;
- roomAvatarKey=key;const read=++roomAvatarRead;roomAvatarLoading=!!key;syncRoomAvatar(null);
- const refreshUI=()=>{if(shadow&&activeTab==='profile'&&!shadow.getElementById('panel').hidden)render();};
- refreshUI();
+ if(!TOP)return;const key=currentRoomAvatarKey();if(key===roomAvatarKey)return;
+ roomAvatarKey=key;const read=++roomAvatarRead;roomAvatarLoading=!!key;avatarRoster=[];avatarSelection='';syncRoomAvatar(null);
+ const refreshUI=()=>{if(shadow&&activeTab==='profile'&&!shadow.getElementById('panel').hidden)render();};refreshUI();
  if(!key)return;
- readRoomAvatar(key).then(a=>{if(read!==roomAvatarRead||currentRoomAvatarKey()!==key)return;roomAvatarLoading=false;syncRoomAvatar(a);refreshUI();}).catch(()=>{if(read!==roomAvatarRead)return;roomAvatarLoading=false;refreshUI();status('프로필 사진을 불러오지 못했어요.');});
+ readRoomAvatar(key).then(a=>{if(read!==roomAvatarRead||currentRoomAvatarKey()!==key)return;roomAvatarLoading=false;syncRoomAvatar(a);refreshUI();}).catch(()=>{if(read!==roomAvatarRead)return;roomAvatarLoading=false;status('프로필 사진을 불러오지 못했어요.');refreshUI();});
+}
+function collectAvatarRoster(){
+ const seen=new Map();
+ for(const img of document.querySelectorAll(chat+' button.shrink-0 > img[src*="/profile-image/"]')){
+  const m=img.getAttribute('src')?.match(/\/profile-image\/[^/]+\/([A-Za-z0-9_-]{1,100})\//);
+  if(m&&!seen.has(m[1]))seen.set(m[1],{id:m[1],name:(img.alt||'이름 없는 인물').slice(0,100)});
+ }
+ return [...seen.values()].slice(0,100);
+}
+async function saveCharacterAvatar(key,id,value){
+ if(key!==currentRoomAvatarKey())throw Error('대화방이 바뀌었어요.');
+ const prior=await readRoomAvatar(key);
+ if(key!==currentRoomAvatarKey())throw Error('대화방이 바뀌었어요.');
+ const entries=avatarEntries(prior).filter(a=>a.characterId!==id);if(value)entries.push(value);
+ const record=entries.length?{token:makeUUID(),entries}:null;await writeRoomAvatar(key,record);
+ if(key===currentRoomAvatarKey()){++roomAvatarRead;roomAvatarLoading=false;syncRoomAvatar(record);if(activeTab==='profile')render();}
 }
 function renderRoomAvatar(){
- const wrap=node('div',null,{class:'room-avatar-box'});
- wrap.append(node('strong','상대방 프로필 사진'));
- const key=currentRoomAvatarKey();
- if(!key){wrap.append(node('p','대화방에서 변경할 수 있어요.',{class:'note'}));content.append(wrap);return;}
- if(roomAvatarLoading||key!==roomAvatarKey){wrap.append(node('p','불러오는 중…',{class:'note'}));content.append(wrap);return;}
+ const wrap=node('div',null,{class:'room-avatar-box'});wrap.append(node('strong','인물별 프로필 사진'));content.append(wrap);
+ const key=currentRoomAvatarKey();if(!key){wrap.append(node('p','대화방에서 변경할 수 있어요.',{class:'note'}));return;}
+ if(roomAvatarLoading||key!==roomAvatarKey){wrap.append(node('p','불러오는 중…',{class:'note'}));return;}
+ const entries=avatarEntries(roomAvatarRecord),choices=new Map(avatarRoster.map(a=>[a.id,a.name]));
+ entries.forEach(a=>{if(!choices.has(a.characterId))choices.set(a.characterId,a.characterName||a.characterId);});
+ if(!choices.size){wrap.append(node('p','대화에 표시된 인물을 불러오는 중이에요. 대화가 보인 뒤 프로필 탭을 다시 열어 주세요.',{class:'note'}));return;}
+ if(!choices.has(avatarSelection))avatarSelection=[...choices.keys()].find(id=>id!=='*')||'*';
+ const select=node('select',null,{'aria-label':'프로필 사진을 바꿀 인물'});for(const [id,name]of choices)select.append(node('option',name,{value:id}));select.value=avatarSelection;
+ select.addEventListener('change',()=>{avatarSelection=select.value;render();});wrap.append(select);
+ const selected=entries.find(a=>a.characterId===avatarSelection),id=avatarSelection,name=choices.get(id);
  const row=node('div',null,{class:'room-avatar-row'}),preview=node('div',null,{class:'room-avatar-preview'});
- preview.style.borderRadius=config.avatarRadius+'%';
- if(roomAvatarURL){preview.append(node('img',null,{alt:'변경한 상대방 프로필 사진',src:roomAvatarURL}));}else{preview.textContent='기본';}
- const info=node('div',null,{class:'room-avatar-info'});info.append(node('span',roomAvatarRecord?.name||'원래 프로필 사진',{class:'room-avatar-name'}),node('small','이 대화방 · 내 화면에만 적용'));
- const input=node('input',null,{type:'file',accept:'image/png,image/jpeg,image/webp,image/gif','aria-label':'상대방 프로필 사진 변경'});input.hidden=true;
- const pick=button(roomAvatarRecord?'변경':'사진 추가',()=>input.click());
- const reset=button('원본으로',run(async()=>{
-  if(currentRoomAvatarKey()!==key)throw Error('대화방이 바뀌었어요. 다시 시도해 주세요.');
-  reset.disabled=pick.disabled=true;
-  try{await writeRoomAvatar(key,null);if(currentRoomAvatarKey()===key){++roomAvatarRead;roomAvatarLoading=false;syncRoomAvatar(null);if(activeTab==='profile')render();}status('원래 프로필 사진으로 되돌렸어요.');}finally{reset.disabled=pick.disabled=false;}
- }));
- input.addEventListener('change',run(async()=>{
-  const file=input.files?.[0];if(!file)return;
-  pick.disabled=reset.disabled=true;
-  try{
-   if(currentRoomAvatarKey()!==key)throw Error('대화방이 바뀌었어요. 다시 시도해 주세요.');
-   if(!/^image\/(png|jpeg|webp|gif)$/.test(file.type)||!file.size)throw Error('PNG·JPG·WebP·GIF 이미지를 선택하세요.');
-   if(file.size>8*1024*1024)throw Error('8MB 이하의 이미지를 선택하세요.');
-   const url=URL.createObjectURL(file);
-   try{await new Promise((resolve,reject)=>{const im=new Image();im.onload=resolve;im.onerror=()=>reject(Error('이미지를 읽지 못했어요.'));im.src=url;});}finally{URL.revokeObjectURL(url);}
-   if(currentRoomAvatarKey()!==key)throw Error('대화방이 바뀌었어요. 다시 시도해 주세요.');
-   const record={token:makeUUID(),name:String(file.name).slice(0,100),blob:file};
-   await writeRoomAvatar(key,record);
-   if(currentRoomAvatarKey()===key){++roomAvatarRead;roomAvatarLoading=false;syncRoomAvatar(record);if(activeTab==='profile')render();}
-   status('이 대화방의 상대방 프로필 사진을 변경했어요.');
-  }finally{input.value='';pick.disabled=reset.disabled=false;}
- }));
- row.append(preview,info,input,pick);if(roomAvatarRecord)row.append(reset);wrap.append(row);content.append(wrap);
+ preview.style.borderRadius=config.avatarRadius+'%';const idx=entries.slice().sort((a,b)=>(a.characterId==='*'?-1:0)-(b.characterId==='*'?-1:0)).findIndex(a=>a.characterId===id);
+ if(selected&&avatarURLs[idx])preview.append(node('img',null,{alt:name,src:avatarURLs[idx]}));else preview.textContent='기본';
+ const info=node('div',null,{class:'room-avatar-info'});info.append(node('span',selected?.name||'원래 프로필 사진',{class:'room-avatar-name'}),node('small',id==='*'?'이전 버전의 공통 사진 · 원본으로 누르면 해제':'이 방의 '+name+'에게만 적용'));
+ const input=node('input',null,{type:'file',accept:'image/png,image/jpeg,image/webp,image/gif'});input.hidden=true;
+ const pick=button(selected?'변경':'사진 추가',()=>input.click()),reset=button('원본으로',run(async()=>{pick.disabled=reset.disabled=true;try{await saveCharacterAvatar(key,id,null);}finally{pick.disabled=reset.disabled=false;}}));
+ input.addEventListener('change',run(async()=>{const file=input.files?.[0];if(!file)return;pick.disabled=reset.disabled=true;try{
+ if(!/^image\/(png|jpeg|webp|gif)$/.test(file.type)||!file.size||file.size>8*1024*1024)throw Error('8MB 이하 PNG·JPG·WebP·GIF를 선택하세요.');
+ const url=URL.createObjectURL(file);try{await new Promise((resolve,reject)=>{const im=new Image();im.onload=resolve;im.onerror=()=>reject(Error('이미지를 읽지 못했어요.'));im.src=url;});}finally{URL.revokeObjectURL(url);}
+ await saveCharacterAvatar(key,id,{token:makeUUID(),name:file.name.slice(0,100),blob:file,characterId:id,characterName:name});
+ status(name+' 프로필 사진을 변경했어요.');
+ }finally{input.value='';pick.disabled=reset.disabled=false;}}));
+ row.append(preview,info,input,pick);if(selected)row.append(reset);wrap.append(row);
 }
 
 const family=id=>loadedFonts.has(id)?`"zts-${id}",system-ui,sans-serif`:'system-ui,-apple-system,sans-serif';
@@ -11030,6 +11021,15 @@ function css(){
  rules.push('[data-zts-model-actions]{display:inline-flex!important;flex-direction:row!important;flex-wrap:nowrap!important;align-items:center!important;width:auto!important;min-width:0!important;max-width:none!important;gap:6px!important;}[data-zts-model-actions]>[data-testid="chat-header-model"]{flex-shrink:0!important;}');
  rules.push('html.zts-enabled.zts-enabled :is(#zeta,#portal-container,body) [data-zts-capture-header],html.zts-enabled.zts-enabled :is(#zeta,#portal-container,body) [data-zts-capture-header] :is(header,nav){background:#fff!important;background-image:none!important;color:#26343c!important;border-color:#e4e9ec!important;}html.zts-enabled.zts-enabled :is(#zeta,#portal-container,body) [data-zts-capture-header] :is(h1,h2,h3,span,button,svg){color:#26343c!important;-webkit-text-fill-color:currentColor!important;}');
  const custom=k=>c._custom.includes(k), emit=(selector,decl)=>{if(decl)rules.push(`${selector.split(', ').map(part=>root+' '+part).join(', ')}{${decl}}`);};
+
+ rules.push(root+' [role="dialog"][aria-label="에피소드 전체 보기"]{background:var(--kt-white,#fff)!important;color:var(--kt-text,#191919)!important;}'+root+' [role="dialog"][aria-label="에피소드 전체 보기"]::before{background:none!important;}'+root+' [role="dialog"][aria-label="에피소드 전체 보기"] :is(h3,p,span,button,svg){color:inherit;}'+root+' [data-testid="chat-intro-select-open"]{color:var(--kt-chat-text,#26343c)!important;}');
+ emit('[data-testid="intro-preview-scroll"] .message-context-menu-trigger.self-start','background:var(--kt-white,#fff)!important;color:var(--kt-ai-dialogue,#202124)!important;');
+ emit('[data-testid="intro-preview-scroll"] .message-context-menu-trigger.self-start .chat','color:var(--kt-ai-dialogue,#202124)!important;');
+ emit('[data-testid="intro-preview-scroll"] .message-context-menu-trigger.bg-gray-main','background:transparent!important;color:var(--kt-ai-action,#67747D)!important;');
+ emit('[data-testid="intro-preview-scroll"] :is(em,.caption1)','color:var(--kt-ai-action,#67747D)!important;');
+ emit('[data-testid="intro-preview-scroll"]','background:var(--kt-chat,#B2C7D9)!important;color:var(--kt-chat-text,#26343c)!important;border-radius:12px;');
+ emit('[role="dialog"][aria-label="에피소드 전체 보기"] button[aria-label="Close intro selection"]','color:var(--kt-text,#191919)!important;');
+
  const prop=(key,name,unit='')=>custom(key)?`${name}:${c[key]}${unit}!important;`:'';
  const variables={userBg:'yellow',bgColor:'chat',surfaceColor:'white',uiText:'text',userText:'user-dialogue',charText:'ai-dialogue',actionColor:'ai-action',nameColor:'ai-name'};
  const vars=Object.entries(variables).filter(([k])=>custom(k)).map(([k,v])=>`--kt-${v}:${c[k]}!important;`);
@@ -11152,7 +11152,7 @@ function sendState(target){
  catch{status('채팅 화면에 설정을 전달하지 못했어요. 새로고침해 주세요.');}
 }
 function sendRoomAvatar(target,force=false){
- try{const key=currentRoomAvatarKey(),record=key===roomAvatarKey?roomAvatarRecord:null,token=JSON.stringify([key,record?.token||'']);if(!force&&sentRoomAvatars.get(target)===token)return;target.postMessage({type:CHANNEL,action:'room-avatar',roomAvatar:record},FRAME);sentRoomAvatars.set(target,token);}
+ try{const key=currentRoomAvatarKey(),record=key===roomAvatarKey?roomAvatarRecord:null,token=JSON.stringify([key,record?.token||'']);if(!force&&sentRoomAvatars.get(target)===token)return;target.postMessage({type:CHANNEL,action:'room-avatar',roomAvatar:record,roomKey:key},FRAME);sentRoomAvatars.set(target,token);}
  catch{status('채팅 화면에 프로필 사진을 전달하지 못했어요.');}
 }
 function sendInitialState(target){if(!parentStateReady)return;sentAssets.delete(target);sendState(target);sendRoomAvatar(target,true);}
@@ -11160,9 +11160,10 @@ function changed(){config=sanitize(config);installAssets();save();clearTimeout(f
 const seen=new WeakSet(),frameDocked=new WeakMap();let lastAck=0,frameHasState=false,parentStateReady=false;
 window.addEventListener('message',event=>{const d=event.data;if(!d||d.type!==CHANNEL)return;
  if(TOP&&event.origin===FRAME&&frameElements(true).some(f=>f.contentWindow===event.source)){
+  if(d.action==='avatar-roster'&&d.roomKey===currentRoomAvatarKey()&&Array.isArray(d.roster)){const next=d.roster.filter(a=>a&&/^[A-Za-z0-9_-]{1,100}$/.test(a.id)&&typeof a.name==='string').slice(0,100).map(a=>({id:a.id,name:a.name.slice(0,100)}));if(JSON.stringify(next)!==JSON.stringify(avatarRoster)){avatarRoster=next;if(shadow&&activeTab==='profile'&&!shadow.getElementById('panel').hidden)render();}}
   if(d.action==='ready'&&parentStateReady){sendInitialState(event.source);}if(d.action==='ack'){lastAck=Date.now();frameDocked.set(event.source,!!d.docked);connection();dockButton();}if(d.action==='capture'){frameCapture.set(event.source,!!d.active);dockButton();}if(d.action==='open')openPanel();
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='room-avatar'){
-  showRoomAvatar(d.roomAvatar);
+  showRoomAvatar(d.roomAvatar);parent.postMessage({type:CHANNEL,action:'avatar-roster',roomKey:d.roomKey,roster:collectAvatarRoster()},event.origin);
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='state'){
   config=sanitize(d.config);if(hasOwn(d,'roomAvatar'))showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';frameHasState=true;installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
  }});
@@ -11262,7 +11263,7 @@ const panel=shadow.getElementById('panel'),launcher=shadow.getElementById('launc
 const vv=window.visualViewport;
 if(vv){const update=()=>{if(window.innerHeight-vv.height>100){panel.style.maxHeight=Math.max(120,Math.floor(vv.height-24))+'px';panel.style.bottom=Math.max(8,Math.floor(window.innerHeight-vv.height-vv.offsetTop+8))+'px';}else{panel.style.removeProperty('max-height');panel.style.removeProperty('bottom');}};vv.addEventListener('resize',update);vv.addEventListener('scroll',update);window.addEventListener('pageshow',update);update();}
 function close(){panel.hidden=true;launcher.setAttribute('aria-expanded','false');dock?.shadowRoot?.querySelector('button')?.focus();}
-launcher.onclick=()=>{if(!inChat())return;panel.hidden=!panel.hidden;launcher.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden){connection();frameElements().forEach(f=>{sendState(f.contentWindow);sendRoomAvatar(f.contentWindow);});render();updatePreview();shadow.getElementById('close').focus();setTimeout(connection,2500);}};
+launcher.onclick=()=>{if(!inChat())return;panel.hidden=!panel.hidden;launcher.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden){connection();frameElements().forEach(f=>{sendState(f.contentWindow);sendRoomAvatar(f.contentWindow,true);});render();updatePreview();shadow.getElementById('close').focus();setTimeout(connection,2500);}};
 shadow.getElementById('close').onclick=close;shadow.addEventListener('keydown',e=>{if(e.key==='Escape')close();});
 for(const [key,[label]] of Object.entries(GROUPS)){const b=button(label,()=>{activeTab=key;render();});b.dataset.tab=key;b.setAttribute('role','tab');shadow.getElementById('tabs').append(b);}
 function field(key){const spec=SPECS[key],row=node('div',null,{class:'field'}),id='zts-'+key,label=node('label',spec[0]+(spec[4]?'('+spec[4]+')':''),{for:id});row.append(label);let input;
