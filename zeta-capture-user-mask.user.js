@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.30
+// @version      0.2.31
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -115,10 +115,24 @@
   // The parent holds the current room's selected names. Each entry is a
   // complete name; spaces inside English full names are not separators.
   const MAX_NAMES=20;
+  // Muted distinct foregrounds paired with a light chip background.
+  const NAME_COLORS=['#59636f','#a34b65','#397b78','#8761a1','#9c6b32','#4977ad','#587d49','#a45c40','#715b9a','#3b7d94','#9c516e','#747e36','#5d69a6','#a04d43','#47785d','#916b83','#85653e','#546f85','#8b5361','#657443'];
+  function nameColor(index){return NAME_COLORS[index%NAME_COLORS.length];}
+  function nameKey(value){return normalizeText(value).toLowerCase();}
+  function nameColors(){
+    const entries=displayNames(),colors=new Map();
+    // Explicit entries own their colors, even when one is an alias of another.
+    entries.forEach((name,i)=>colors.set(nameKey(name),nameColor(i)));
+    entries.forEach((name,i)=>{
+      const aliases=new Set();addUserNameAliases(name,aliases);
+      for(const alias of aliases){const key=nameKey(alias);if(!colors.has(key))colors.set(key,nameColor(i));}
+    });
+    return colors;
+  }
   function parseNames(value){
     if(typeof value!=='string'||value.length>MAX_NAMES*101)return null;
     const names=[],seen=new Set();
-    for(const raw of value.split(/[,，\r\n]+/)){
+    for(const raw of value.split(/[,，()（）\r\n]+/)){
       const name=normalizeText(raw);
       if(!name)continue;
       if(!validName(name))return null;
@@ -171,17 +185,17 @@
     const close=btn('×',closeNameInput,'font-size:22px;line-height:1;background:none;padding:2px 5px;color:#888;');close.setAttribute('aria-label','닫기');header.append(title,close);
     const chips=document.createElement('div');chips.style.cssText='display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;max-height:148px;overflow:auto;';
     const inputRow=document.createElement('div');inputRow.style.cssText='display:flex;align-items:stretch;gap:6px;';
-    const field=document.createElement('textarea');field.rows=2;field.maxLength=MAX_NAMES*101;field.autocomplete='off';field.spellcheck=false;field.placeholder='예: 멜리, Melly';field.setAttribute('aria-label','추가할 이름');
-    field.style.cssText='display:block;flex:1;min-width:0;box-sizing:border-box;padding:9px 10px;border:1px solid #e7e7e7;border-radius:8px;background:#fafafa;color:#252525;font:16px/1.4 system-ui;resize:vertical;min-height:56px;max-height:120px;';
-    const hint=document.createElement('div');hint.style.cssText='margin:7px 0 13px;color:#999;font-size:11px;';hint.textContent='쉼표 또는 줄바꿈으로 구분 · 최대 20개';
+    const field=document.createElement('textarea');field.rows=2;field.maxLength=MAX_NAMES*101;field.autocomplete='off';field.spellcheck=false;field.placeholder='예: 멜리(Melly)';field.setAttribute('aria-label','추가할 이름');
+    field.style.cssText='display:block;flex:1;min-width:0;box-sizing:border-box;padding:9px 10px;border:1px solid #e7e7e7;border-radius:8px;background:#fafafa;color:#252525;font:13px/1.4 system-ui;resize:none;min-height:42px;max-height:84px;-webkit-text-size-adjust:100%;';
+    const hint=document.createElement('div');hint.style.cssText='margin:7px 0 13px;color:#999;font-size:11px;';hint.textContent='쉼표·괄호·줄바꿈으로 구분 · 최대 20개';
     const status=document.createElement('div');status.setAttribute('aria-live','polite');status.style.cssText='color:#a14b4b;font-size:11px;margin-bottom:8px;';status.hidden=true;
     const render=()=>{
       chips.replaceChildren();
       if(!draft.length){const empty=document.createElement('span');empty.textContent='등록된 이름 없음';empty.style.cssText='color:#aaa;font-size:12px;padding:4px 0;';chips.append(empty);}
       for(const [i,name] of draft.entries()){
-        const chip=document.createElement('span');chip.style.cssText='display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:4px 6px 4px 9px;background:#f3f3f3;border-radius:7px;color:#333;font-size:12px;box-sizing:border-box;';
+        const chip=document.createElement('span'),color=nameColor(i);chip.style.cssText='display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:4px 6px 4px 9px;background:'+color+'18;border-radius:7px;color:'+color+';font-size:12px;box-sizing:border-box;';
         const text=document.createElement('span');text.textContent=name;text.style.cssText='min-width:0;overflow-wrap:anywhere;';
-        const remove=btn('×',()=>{draft.splice(i,1);render();},'padding:0 4px;background:none;font-size:16px;line-height:1;color:#777;flex:none;');remove.setAttribute('aria-label',name+' 삭제');chip.append(text,remove);chips.append(chip);
+        const remove=btn('×',()=>{draft.splice(i,1);render();},'padding:0 4px;background:none;font-size:14px;line-height:1;color:'+color+';flex:none;');remove.setAttribute('aria-label',name+' 삭제');chip.append(text,remove);chips.append(chip);
       }
     };
     const error=msg=>{status.textContent=msg;status.hidden=!msg;};
@@ -191,7 +205,7 @@
       if(!next){error('이름은 각 100자 이내, 최대 20개까지 등록할 수 있어요.');return false;}
       draft=next;field.value='';error('');render();return true;
     };
-    inputRow.append(field,btn('추가',add,'align-self:stretch;padding:0 12px;white-space:nowrap;'));
+    inputRow.append(field,btn('추가',add,'align-self:stretch;padding:0 10px;white-space:nowrap;font-size:12px;'));
     field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();add();}});
     field.addEventListener('input',()=>error(''));
     const footer=document.createElement('div');footer.style.cssText='display:flex;align-items:center;gap:8px;justify-content:space-between;padding-top:10px;border-top:1px solid #f1f1f1;';
@@ -474,12 +488,13 @@
   }
 
   // Compile once per set of names, not once per preview subtree.
-  let cachedPatternNames = '', cachedPattern = null;
+  let cachedPatternNames = '', cachedPattern = null, cachedNameColors=new Map();
   function maskPattern() {
     const names = sortedNames();
-    const key = JSON.stringify(names);
+    const key = JSON.stringify([names,manualValue]);
     if (key !== cachedPatternNames) {
       cachedPatternNames = key;
+      cachedNameColors=nameColors();
       cachedPattern = names.length ? new RegExp(names.map(n=>n.split(/\s+/).map(p=>Array.from(p).map(escapeRegExp).join('[\\u200B-\\u200D\\uFEFF]*')).join('\\s+')).join('|'), 'giu') : null;
     }
     if (cachedPattern) cachedPattern.lastIndex = 0;
@@ -531,6 +546,8 @@
         mask.className = MASK_CLASS;
         mask.dataset.zetaCaptureOriginal = matched;
         mask.textContent = toSquares(matched);
+        const color=cachedNameColors.get(nameKey(matched));
+        if(color){mask.style.setProperty('color',color,'important');mask.style.setProperty('-webkit-text-fill-color',color,'important');}
         frag.appendChild(mask);
 
         lastIndex = match.index + matched.length;
