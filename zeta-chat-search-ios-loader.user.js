@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         대화 검색 · iOS 로더
 // @namespace    zeta-chat-search-loader-ios
-// @version      1.0.4
+// @version      1.0.5
 // @description  iOS Userscripts용 독립 실행판 (본체 0.3.15 기반). 기존 일반판과 동시에 실행하지 마세요.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -25,7 +25,7 @@
   const contextChannel = 'zcs-room-context';
   let pendingFrameJump = '';
   const diagRows = [], diagLimit = 160;
-  let frameHandshakeSeen = false, activeChatFrame=null;
+  let frameHandshakeSeen = false, activeChatFrame=null, activeFrameRoom='', activeFrameAt=0;
   function diag(stage, data = {}) {
     const row = { at: new Date().toISOString(), side: inChatFrame ? 'iframe' : 'parent', stage };
     for (const [k,v] of Object.entries(data)) if (typeof v === 'boolean' || typeof v === 'number' || (k === 'error' && /^[A-Za-z]{1,40}$/.test(v))) row[k] = v;
@@ -40,7 +40,7 @@
     box.style.cssText = 'position:fixed;inset:12% 12px auto;max-width:520px;margin:auto;z-index:2147483647;background:#fff;color:#374151;border:1px solid #ddd;border-radius:12px;padding:12px;font:12px/1.5 system-ui;box-shadow:0 8px 32px #0003';
     const title = document.createElement('div'); title.textContent = '대화 검색 · 오류 로그'; title.style.fontWeight = '700';
     const pre = document.createElement('textarea'); pre.readOnly = true; pre.style.cssText = 'width:100%;height:40vh;box-sizing:border-box;margin:8px 0;font:11px/1.4 monospace;color:#374151;background:#f6f6f6;border:0;padding:8px';
-    const refresh = () => { pre.value = JSON.stringify({version:'1.0.4',side:inChatFrame?'iframe':'parent',roomKnown:inChatFrame?!!frameRoomId:/\/rooms\/[^/?#]+/.test(location.pathname),chatLog:!!document.querySelector('[role="log"]'),iframes:document.querySelectorAll('iframe').length,handshake:inChatFrame?!!frameRoomId:frameHandshakeSeen,storage:'parent-indexeddb',events:diagRows},null,2); };
+    const refresh = () => { const log=document.querySelector('[role="log"]');pre.value = JSON.stringify({version:'1.0.5',side:inChatFrame?'iframe':'parent',roomKnown:inChatFrame?!!frameRoomId:/\/rooms\/[^/?#]+/.test(location.pathname),chatLog:!!log,domRows:log?.querySelectorAll('[data-index][data-key]').length||0,scrollHeight:log?.scrollHeight||0,clientHeight:log?.clientHeight||0,iframes:document.querySelectorAll('iframe').length,matchingFrames:[...document.querySelectorAll('iframe')].filter(f=>isVersionedSceneUrl(f.src)).length,handshake:inChatFrame?!!frameRoomId:frameHandshakeSeen,activeFrame:!!activeChatFrame?.isConnected,storage:'parent-indexeddb',events:diagRows},null,2); };
     const copy = document.createElement('button'); copy.textContent = '복사'; copy.onclick = async () => { refresh(); try { await navigator.clipboard.writeText(pre.value); copy.textContent='복사됨'; } catch (_) { pre.focus(); pre.select(); try { if(document.execCommand('copy')) copy.textContent='복사됨'; } catch (_) {} } };
     const close = document.createElement('button'); close.textContent = '닫기'; close.onclick = () => box.remove();
     const reload = document.createElement('button'); reload.textContent = '새 로그'; reload.onclick = refresh;
@@ -60,8 +60,8 @@
   function indexRpc(op, roomId, payload) {
     if (!inChatFrame || !roomId || roomId !== frameRoomId) return Promise.reject(new Error('색인 방 번호 불일치'));
     return new Promise((resolve,reject)=>{
-      const channel=new MessageChannel(),port=channel.port1;
-      const finish=(fn,value)=>{clearTimeout(timer);port.close();fn(value);};
+      const channel=new MessageChannel(),port=channel.port1;let settled=false;
+      const finish=(fn,value)=>{if(settled)return;settled=true;clearTimeout(timer);port.close();fn(value);};
       const timer=setTimeout(()=>{diag('bridge-timeout',{error:'TimeoutError'});finish(reject,new Error('부모 페이지 색인 응답 시간 초과'));},20000);
       port.onmessage=e=>{const v=e.data;if(v?.ok)finish(resolve,v.value);else {diag('bridge-error',{error:errName(v)});finish(reject,new Error('부모 페이지 색인 실패 · '+errName(v)));}};
       try { window.parent.postMessage({type:contextChannel+'-index',op,roomId,payload},'https://zeta-ai.io',[channel.port2]); }
@@ -79,9 +79,13 @@
       if(m.roomId!==roomId)throw new Error('room mismatch');
       let value;
       if(m.op==='save') {
-        if(!Array.isArray(m.payload)||m.payload.length>100||!m.payload.every(r=>validRow(r,roomId)))throw new Error('invalid rows');
+        if(!Array.isArray(m.payload)||m.payload.length>100||!m.payload.every(r=>validRow(r,roomId))||JSON.stringify(m.payload).length>4000000)throw new Error('invalid rows');
         await saveMessages(m.payload); value=m.payload.length;
-      } else if(m.op==='load') value=await loadRoomMessages(roomId);
+      } else if(m.op==='load'){
+        const after=m.payload?.after||'';
+        if(typeof after!=='string'||after.length>300||after&&!after.startsWith(roomId+'|message-MESSAGE-'))throw new Error('invalid cursor');
+        value=await loadRoomPage(roomId,after);
+      }
       else if(m.op==='delete-range') {
         if(!Number.isSafeInteger(m.payload)||m.payload<1)throw new Error('invalid range');
         value=await deleteIndexedMessageRange(roomId,m.payload);
@@ -130,7 +134,8 @@
         }
       }
       if (frame && roomId && event.origin === 'https://frame.pingpong.ai' && event.data?.type === contextChannel) {
-        activeChatFrame=frame;
+        if(activeChatFrame!==frame||activeFrameRoom!==roomId){activeChatFrame=frame;activeFrameRoom=roomId;frameHandshakeSeen=false;}
+        activeFrameAt=Date.now();
         if(!frameHandshakeSeen){frameHandshakeSeen=true;diag('handshake-parent-ok');}
         document.getElementById('zeta-chat-search-error-notice')?.remove();
         if (event.data.exportId && typeof event.data.exportText === 'string' && event.data.roomId === roomId) {
@@ -171,7 +176,15 @@
 
   if (window.top !== window.self && !inChatFrame) return;
 
-  const SCRIPT_VERSION = '0.3.15-ios.4';
+  if(inChatFrame){
+    window.addEventListener('message',e=>{
+      if(e.source!==window.parent||e.origin!=='https://zeta-ai.io'||e.data?.type!==contextChannel||!(/^[A-Za-z0-9_-]{1,100}$/.test(e.data.roomId||'')))return;
+      if(frameRoomId!==e.data.roomId){frameRoomId=e.data.roomId;diag('room-change');}
+      if(e.data.highlight)try{sessionStorage.setItem('zcs-pending-highlight',e.data.highlight);}catch(_){}
+    });
+    setInterval(()=>{try{window.parent.postMessage({type:contextChannel},'https://zeta-ai.io');}catch(_){}},4000);
+  }
+  const SCRIPT_VERSION = '0.3.15-ios.5';
   if (window.__zetaChatSearchVersion || document.documentElement?.hasAttribute('data-zcs-ios-active')) return;
   window.__zetaChatSearchVersion = SCRIPT_VERSION;
   document.documentElement?.setAttribute('data-zcs-ios-active','');
@@ -266,6 +279,7 @@
   let dbPromise = null;
 
   function openDb() {
+    if(inChatFrame)return Promise.reject(new Error('iframe local index disabled'));
     if (dbPromise) return dbPromise;
     diag('db-open');
     dbPromise = new Promise((resolve, reject) => {
@@ -296,7 +310,17 @@
 
   async function saveMessages(rows) {
     if (!rows.length) return;
-    if(inChatFrame){for(let i=0;i<rows.length;i+=100)await indexRpc('save',frameRoomId,rows.slice(i,i+100));diag('save-ok',{count:rows.length});return;}
+    if(inChatFrame){
+      const roomId=rows[0].roomId;let batch=[],size=0;
+      for(const row of rows){
+        const n=JSON.stringify(row).length;
+        if(n>4000000)throw new Error('message index too large');
+        if(batch.length&&(batch.length>=100||size+n>3000000)){await indexRpc('save',roomId,batch);batch=[];size=0;}
+        batch.push(row);size+=n;
+      }
+      if(batch.length)await indexRpc('save',roomId,batch);
+      diag('save-ok',{count:rows.length});return;
+    }
     const db = await openDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
@@ -305,18 +329,46 @@
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error('색인 저장 중단'));
-    });
+    }).catch(e=>{diag('db-write-error',{error:errName(e),count:rows.length});throw e;});
+    diag('db-write-ok',{count:rows.length});
   }
 
+  // Iterate the primary-key range in the parent rather than cloning the entire room across WebKit's message bridge.
+  async function loadRoomPage(roomId,after){
+    const db=await openDb(),prefix=roomId+'|';
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction(STORE,'readonly');
+      const request=tx.objectStore(STORE).openCursor(IDBKeyRange.bound(after||prefix,prefix+'\uffff',!!after,false));
+      let rows=[],size=0,next=null;
+      request.onerror=()=>reject(request.error);
+      tx.onabort=()=>reject(tx.error||new Error('색인 읽기 중단'));
+      request.onsuccess=()=>{
+        const c=request.result;if(!c){resolve({rows,next:null});return;}
+        if(c.value.roomId!==roomId){c.continue();return;}
+        const n=JSON.stringify(c.value).length;
+        if(rows.length&&(rows.length>=100||size+n>2000000)){next=rows[rows.length-1].key;resolve({rows,next});return;}
+        rows.push(c.value);size+=n;c.continue();
+      };
+    });
+  }
   async function loadRoomMessages(roomId) {
-    if(inChatFrame){const rows=await indexRpc('load',roomId);diag('load-ok',{count:rows.length});return rows;}
+    if(inChatFrame){
+      const rows=[];let after='';
+      do{
+        const page=await indexRpc('load',roomId,{after});
+        if(!page||!Array.isArray(page.rows)||page.next!==null&&(typeof page.next!=='string'||page.next===after))throw new Error('invalid index page');
+        rows.push(...page.rows);after=page.next;
+      }while(after!==null);
+      diag('load-ok',{count:rows.length});return rows;
+    }
     const db = await openDb();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readonly');
       const request = tx.objectStore(STORE).index('room').getAll(roomId);
       request.onsuccess = () => resolve(request.result || []);
       request.onerror = () => reject(request.error);
-    });
+      tx.onabort=()=>reject(tx.error||new Error('색인 읽기 중단'));
+    }).then(rows=>{diag('db-read-ok',{count:rows.length});return rows;},e=>{diag('db-read-error',{error:errName(e)});throw e;});
   }
 
   const recentlyDeletedMessageKeys = new Map();
@@ -455,7 +507,7 @@
   }
 
   function chatLog() {
-    return document.querySelector(CHAT_SELECTOR);
+    return document.querySelector(CHAT_SELECTOR)||document.querySelector('[role="log"]:has([data-index][data-key])');
   }
 
   function roleOf(body) {
@@ -644,15 +696,15 @@
   }
 
   function frameCommand(op,onProgress) {
-    if(inChatFrame||!activeChatFrame?.isConnected||!isVersionedSceneUrl(activeChatFrame.src))return Promise.reject(new Error('대화 아이프레임 연결 없음'));
     const roomId=currentRoomId();
+    if(inChatFrame||!activeChatFrame?.isConnected||activeFrameRoom!==roomId||!isVersionedSceneUrl(activeChatFrame.src)){diag('frame-command-unavailable',{error:'Error'});return Promise.reject(new Error('대화 아이프레임 연결 없음'));}
     const frame=activeChatFrame.contentWindow;
     return new Promise((resolve,reject)=>{
       const ch=new MessageChannel(),port=ch.port1;let timer,poll,done=false;
       const finish=(fn,v)=>{if(done)return;done=true;clearTimeout(timer);clearInterval(poll);port.close();fn(v);};
       const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>{try{port.postMessage({type:'cancel'});}catch(_){}diag('frame-command-timeout',{error:'TimeoutError'});finish(reject,new Error('대화 아이프레임 응답 시간 초과'));},30000);};
       arm();
-      if(op==='scan')poll=setInterval(()=>{if(deepLoadAborted||currentRoomId()!==roomId||!activeChatFrame?.isConnected)try{port.postMessage({type:'cancel'});}catch(_){}},250);
+      if(op==='scan')poll=setInterval(()=>{if(deepLoadAborted||currentRoomId()!==roomId||!activeChatFrame?.isConnected||activeChatFrame.contentWindow!==frame)try{port.postMessage({type:'cancel'});}catch(_){}},250);
       port.onmessage=e=>{
         const m=e.data;
         if(m?.type==='progress'){arm();onProgress?.(Number(m.count)||0,m.phase==='up'?'up':'down');return;}
@@ -701,6 +753,7 @@
     const fresh = indexedKeys instanceof Set
       ? rendered.filter(row => !indexedKeys.has(row.key))
       : rendered.filter(row => !knownKeys.has(row.key));
+    if(!rendered.length&&chatLog())diag('capture-empty',{dom:chatLog().querySelectorAll(MESSAGE_SELECTOR).length});
     const rowsToSave = rendered.filter(row => knownKeys.get(row.key) !== indexedSignature(row));
     if (!rowsToSave.length) return 0;
 
@@ -719,6 +772,7 @@
     if (indexedKeys instanceof Set) {
       for (const row of rendered) indexedKeys.add(row.key);
     }
+    diag('capture-ok',{count:rowsToSave.length,fresh:fresh.length});
     return fresh.length;
   }
 
@@ -775,10 +829,10 @@
     let reachedNewest = false;
 
       // 1단계 — 끝까지 올라가기. 높이가 더 늘지 않으면 과거 대화를 전부 붙였다고 본다.
-      let stable = 0;
-      while (!deepLoadAborted && stable < 4) {
+      let stable = 0,upGuard=0;
+      while (!deepLoadAborted && stable < 8 && upGuard++<3000) {
         requireIndexScope(scope);
-        const beforeHeight = log.scrollHeight;
+        const beforeHeight = log.scrollHeight,beforeSeen=seenKeys.size;
         log.scrollTo({
           top: reverse ? -(log.scrollHeight + log.clientHeight) : 0,
           behavior: 'auto'
@@ -786,10 +840,11 @@
         await sleep(700);
         requireIndexScope(scope);
         added += await captureRendered(seenKeys, indexedKeys, null, scope);
-        stable = Math.abs(log.scrollHeight - beforeHeight) > 2 ? 0 : stable + 1;
+        stable = Math.abs(log.scrollHeight - beforeHeight) > 2||seenKeys.size>beforeSeen ? 0 : stable + 1;
+        if(upGuard%5===0)diag('scan-up',{seen:seenKeys.size,height:log.scrollHeight,stable});
         onProgress?.(added, 'up');
       }
-      reachedOldest = !deepLoadAborted && stable >= 4;
+      reachedOldest = !deepLoadAborted && stable >= 8;
 
       // 2단계 — 내려오며 읽기. 한 화면보다 좁게 움직여 가상 스크롤 누락을 줄인다.
       let guard = 0;
@@ -800,6 +855,7 @@
         await sleep(250);
         requireIndexScope(scope);
         added += await captureRendered(seenKeys, indexedKeys, null, scope);
+        if(guard%10===0)diag('scan-down',{seen:seenKeys.size,top:Math.round(log.scrollTop),height:log.scrollHeight});
         onProgress?.(added, 'down');
 
         const moved = Math.abs(log.scrollTop - beforeTop) > 2;
@@ -811,11 +867,14 @@
           break;
         }
         if (!moved) {
-          // 더 움직이지 않는 지점이 실제 최신 끝인지 한 번 더 확인한다.
+          // Wait again for WebKit layout and virtualized rows before declaring a stall.
+          await sleep(700);
+          requireIndexScope(scope);
+          added+=await captureRendered(seenKeys,indexedKeys,null,scope);
           reachedNewest = reverse
             ? Math.abs(log.scrollTop) < 3
             : log.scrollTop + log.clientHeight >= log.scrollHeight - 3;
-          break;
+          if(reachedNewest||Math.abs(log.scrollTop-beforeTop)<=2){if(!reachedNewest)diag('scan-stalled',{top:Math.round(log.scrollTop),height:log.scrollHeight});break;}
         }
       }
 
@@ -1744,9 +1803,9 @@
     revealPendingJump();
     scheduleCapture(0);
     diag('dom-start',{log:!!chatLog(),room:!!currentRoomId(),frames:document.querySelectorAll('iframe').length});
-    if(!inChatFrame) setTimeout(()=>{
+    if(!inChatFrame) setInterval(()=>{
       const frames=[...document.querySelectorAll('iframe')].filter(f=>isVersionedSceneUrl(f.src));
-      if(currentRoomId()&&frames.length&&!frameHandshakeSeen&&!chatLog()){
+      if(currentRoomId()&&frames.length&&(!activeChatFrame?.isConnected||activeFrameRoom!==currentRoomId()||Date.now()-activeFrameAt>16000)&&!chatLog()){
         diag('frame-not-ready',{count:frames.length,error:'TimeoutError'});
         diagnosticNotice('대화 검색 아이프레임 연결 확인');
       }
