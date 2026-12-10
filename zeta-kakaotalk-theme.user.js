@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta KakaoTalk Theme
 // @namespace    zeta-kakaotalk-theme
-// @version      3.50.112
+// @version      3.50.113
 // @description  Zeta 카카오톡 테마 (일기, 엔딩, 선택지, 신고, 수정 UI, 대화 프로필 및 인스타그램풍 제타그램)
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -1954,6 +1954,12 @@ function start(){
       backdrop-filter: blur(8px) !important;
     }
 
+    /* Popup.tsx의 전체 화면 backdrop은 카드의 너비/패딩 규칙에서 분리한다. */
+    html.${ACTIVE} .kt-theme-delete-popup-backdrop {
+      background: rgba(43,57,66,.34) !important;
+      backdrop-filter: blur(4px) !important;
+    }
+
     html.${ACTIVE} .kt-theme-dialog {
       background: #FFFFFF !important;
       color: var(--kt-text) !important;
@@ -2060,11 +2066,8 @@ function start(){
     ========================================================= */
 
     html.${ACTIVE} .kt-theme-dialog {
-      width: min(343px, calc(100vw - 32px)) !important;
-      max-width: 343px !important;
+      /* Native popup owns its size, padding, positioning and transform. */
       box-sizing: border-box !important;
-      overflow: hidden !important;
-      padding: 32px 14px 16px !important;
       background: #FFFFFF !important;
       border: 1px solid #DEE5E9 !important;
       border-radius: 16px !important;
@@ -2373,7 +2376,7 @@ function start(){
 
     /* 이름 입력칸 */
     :is(html.kt-profile-edit-active, html.${ACTIVE} .kt-profile-edit-modal)
-      :is(label[data-sentry-component="Input"], label:has(input[name="name"])) {
+      :is(label[data-sentry-component="Input"], label:has(> input[name="name"])) {
       background: #F5F6F7 !important;
       color: #202124 !important;
       border-color: #DFE4E7 !important;
@@ -2381,7 +2384,7 @@ function start(){
     }
 
     :is(html.kt-profile-edit-active, html.${ACTIVE} .kt-profile-edit-modal)
-      :is(label[data-sentry-component="Input"], label:has(input[name="name"])):focus-within {
+      :is(label[data-sentry-component="Input"], label:has(> input[name="name"])):focus-within {
       background: #FFFFFF !important;
       border-color: #C7CED2 !important;
       box-shadow: 0 0 0 3px rgba(254,229,0,.20) !important;
@@ -2900,14 +2903,15 @@ function start(){
       font-weight: 600 !important;
     }
 
-    /* 추천 카드 */
+    /* 추천 카드: 내부 컴포넌트 표식이 없는 화면도 수정 버튼으로 식별한다. */
     html.${ACTIVE} #portal-container
       section[role="dialog"][aria-label="대화 프로필"]
-      [data-sentry-component="ProfileHubHeader"]
-      :is([data-sentry-component="ChatProfileListItem"], .kt-profile-hub-sheet [role="group"][aria-label="My chat profiles"] > div:has(> button)) {
+      :is([data-sentry-component="ProfileHubHeader"] [data-sentry-component="ChatProfileListItem"], div:has(> button[aria-label="Edit chat profile"])):not([role="group"][aria-label="My chat profiles"] *) {
       background: #F4F6F7 !important;
       color: #26343C !important;
       border: 1px solid #E4E9EC !important;
+      border-radius: 12px !important;
+      box-sizing: border-box !important;
     }
 
     /* 내 프로필 카드 */
@@ -5513,7 +5517,7 @@ function start(){
     }
 
     html.${ACTIVE} :is([data-sentry-component="EditModeInputPanelContent"], .scene-web section[data-expanded]:has(textarea[name="message"]))
-      button[aria-label="Resize edit area"] > div {
+      [aria-label="Resize edit area"] > div {
       background: #98A4AA !important;
     }
 
@@ -8185,16 +8189,16 @@ function start(){
     /* 삭제만 경고색. 별도 내보내기 버튼의 카카오 노랑은 유지한다. */
     html.${ACTIVE} #portal-container .kt-message-actions-sheet
       button.kt-message-action-danger {
-      color: #D94B4B !important;
-      background: #FFF4F4 !important;
+      color: #b66c70 !important;
+      background: #F6F8F9 !important;
     }
     html.${ACTIVE} #portal-container .kt-message-actions-sheet
       button.kt-message-action-danger :is(div,span,p,svg) {
-      color: #D94B4B !important;
+      color: #b66c70 !important;
     }
     html.${ACTIVE} #portal-container .kt-message-actions-sheet
       button.kt-message-action-danger:is(:hover,:active):not(:disabled) {
-      background: #FFEAEA !important;
+      background: #f5eded !important;
     }
 
     /* =========================================================
@@ -9378,6 +9382,22 @@ function start(){
       border-color: var(--kt-yellow) !important;
       background-color: rgba(254,229,0,.09) !important;
     }
+    /* Shared Studio capture/delete header corrections. Preserve native layout. */
+    html.${ACTIVE} :is(#zeta,#portal-container,body) [data-kt-capture-header],
+    html.${ACTIVE} :is(#zeta,#portal-container,body) [data-kt-capture-header] :is(header,nav) {
+      background:#fff!important;background-image:none!important;color:#26343c!important;border-color:#e4e9ec!important;
+    }
+    html.${ACTIVE} :is(#zeta,#portal-container,body) [data-kt-capture-header] :is(h1,h2,h3,span,button,svg) {
+      color:#26343c!important;-webkit-text-fill-color:currentColor!important;
+    }
+    html.${ACTIVE} :is([data-sentry-component="DeleteModeHeader"],header:has([data-testid^="delete-mode-header-"]),#zeta .top-0:has([data-testid^="delete-mode-header-"])),
+    html.${ACTIVE} :is([data-sentry-component="DeleteModeHeader"],header:has([data-testid^="delete-mode-header-"]),#zeta .top-0:has([data-testid^="delete-mode-header-"])) :is(header,nav) {
+      background:#fff!important;background-image:none!important;color:#26343c!important;border-color:#e4e9ec!important;
+    }
+    html.${ACTIVE} :is([data-sentry-component="DeleteModeHeader"],header:has([data-testid^="delete-mode-header-"]),#zeta .top-0:has([data-testid^="delete-mode-header-"])) :is(h1,h2,h3,h4,p,span,button,svg) {
+      color:#26343c!important;-webkit-text-fill-color:currentColor!important;
+    }
+
 `;
 
   // Resolve known routes from the URL before looking at the outgoing screen's DOM.
@@ -10146,6 +10166,7 @@ function start(){
       'kt-delete-mode-button',
       'kt-delete-mode-button-row',
       'kt-theme-dialog-layer',
+      'kt-theme-delete-popup-backdrop',
       'kt-theme-dialog',
       'kt-dialog-confirm',
       'kt-dialog-cancel',
@@ -10442,34 +10463,35 @@ function start(){
       const layerText = normalizeText(layer.textContent);
       if (!isTargetDialog(layerText)) return;
 
-      layer.classList.add('kt-theme-dialog-layer');
-
-      let dialog = findSmallestDialog(layer, isTargetDialog);
-
-      if (!dialog) {
-        dialog = Array.from(layer.querySelectorAll('div'))
-          .filter(el => isTargetDialog(normalizeText(el.textContent)) && el.querySelectorAll('button').length >= 2)
-          .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length)[0];
+      // Only theme actual rounded cards. Never put dialog geometry on full-screen
+      // overlays, portal containers or keyboard-avoidance wrappers.
+      const isBackdrop = el => {
+        const cls = String(el.className || '').split(/\s+/);
+        return el === document.body || el.id === 'portal-container' ||
+          cls.includes('inset-0') || (cls.includes('fixed') &&
+            (cls.includes('w-full') || cls.includes('h-full') || cls.includes('w-screen') || cls.includes('h-screen')));
+      };
+      const isCard = el => {
+        const cls = String(el.className || '').split(/\s+/);
+        return !isBackdrop(el) && cls.some(k => /^rounded(?:-|$)/.test(k)) &&
+          isTargetDialog(normalizeText(el.textContent)) &&
+          el.querySelectorAll('button').length >= 2;
+      };
+      const candidates = [layer, ...layer.querySelectorAll('div, [role="dialog"]')].filter(isCard);
+      const panels = candidates.filter(el => !candidates.some(other => other !== el && el.contains(other)));
+      const panel = panels.sort((a,b)=>a.querySelectorAll('*').length-b.querySelectorAll('*').length)[0];
+      if (!panel) return;
+      let backdrop = panel.parentElement;
+      while (backdrop && backdrop !== document.body && !isBackdrop(backdrop)) backdrop = backdrop.parentElement;
+      if (backdrop && backdrop !== document.body && backdrop.id !== 'portal-container') {
+        backdrop.classList.remove('kt-theme-dialog','kt-snapshot-confirm-dialog');
+        backdrop.classList.add('kt-theme-dialog-layer');
       }
-
-      if (!dialog) return;
-
-      let panel = dialog;
-      let p = dialog.parentElement;
-      while (p && p !== layer && p !== document.body) {
-        const cls = String(p.className || '');
-        const txt = normalizeText(p.textContent);
-        if (txt && isTargetDialog(txt) && (cls.includes('rounded') || cls.includes('shadow') || cls.includes('bg-') || p.querySelectorAll('button').length >= 2)) {
-          panel = p;
-        }
-        p = p.parentElement;
-      }
-
+      panel.classList.remove('kt-theme-dialog-layer','kt-theme-delete-popup-backdrop');
       panel.classList.add('kt-theme-dialog');
-
       if (normalizeText(panel.textContent).includes('스냅샷 생성에 실패하면 피스는 환불돼요')) {
         panel.classList.add('kt-snapshot-confirm-dialog');
-        layer.classList.add('kt-snapshot-confirm-layer');
+        if (backdrop && backdrop !== document.body && backdrop.id !== 'portal-container') backdrop.classList.add('kt-snapshot-confirm-layer');
       }
 
       Array.from(panel.querySelectorAll('button')).forEach(btn => {
@@ -10560,6 +10582,20 @@ function start(){
     applyThemeOnce();
   }
 
+  function markCaptureHeaders(){
+ const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+ const marked=new Set();
+ for(const el of document.querySelectorAll('[data-sentry-component="CaptureModeHeader"],[data-sentry-component="CapturePreview"] header,header:has([data-testid^="capture-mode-header-"])'))if(visible(el))marked.add(el);
+ for(const el of document.querySelectorAll('header,h1,h2,h3,[role="heading"]')){
+  if(!visible(el)||el.textContent.replace(/\s/g,'')!=='대화캡처')continue;
+  let bar=el.closest('header')||el.parentElement;
+  for(let i=0;i<4&&bar&&!bar.querySelector('button');i++)bar=bar.parentElement;
+  if(bar&&bar!==document.body&&bar.getBoundingClientRect().height<180)marked.add(bar);
+ }
+ for(const el of document.querySelectorAll('[data-kt-capture-header]'))if(!marked.has(el))el.removeAttribute('data-kt-capture-header');
+ for(const el of marked)if(!el.hasAttribute('data-kt-capture-header'))el.setAttribute('data-kt-capture-header','');
+}
+
   function applyThemeOnce() {
     setActiveState();
     try {
@@ -10630,6 +10666,7 @@ function start(){
       markPluginSurfaces();
       markSavedTitlePopup();
       markThemeDialogs();
+      markCaptureHeaders();
       markSnapshotLoading();
     }
   }
@@ -10677,6 +10714,7 @@ function start(){
     if (touches('[data-sentry-component="ChatSidebar"], [role="dialog"][aria-label="Chat menu"]')) markSidebarMenu();
     if (touches('[aria-label="Snapshot archive"], [aria-label="Show or hide snapshot controls"]')) markSnapshotModals();
     markSavedTitlePopup();
+    markCaptureHeaders();
   }
 
   function queueOverlayLayer(target, addedNodes = []) {
