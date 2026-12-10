@@ -26,7 +26,7 @@
   const STYLE_ID = 'zeta-capture-user-mask-style';
 
   const userNames = new Set(), sharedNames=new Set(), manualNames=new Set();
-  let apiAttempted=false,apiPending=false,apiEpoch=0,apiAbort=null,apiSourceCount=0;
+  let apiAttempted=false,apiPending=false,apiEpoch=0,apiAbort=null;
   let manualValue='',manualPrompted=false;
   const HOST='https://zeta-ai.io',FRAME='https://frame.pingpong.ai',CHANNEL='zeta-capture-mask-room-v2';
   const USER='[data-sentry-component="RightContentView"],[data-sentry-component="RightTextContent"],[data-sentry-component="UserMessage"],[data-sentry-component="UserMessageContent"],.bg-bubble-user,[data-testid="user-message"],[data-testid="message-user"],[data-message-role="user"],[data-role="user"],[data-author="user"],[data-author-role="user"],[data-message-author-role="user"],[data-sender="user"]';
@@ -49,7 +49,7 @@
   function clearRoom(next){
     next=validRoom(next)?next:'';
     if(next===room)return false;
-    stopWatching();cancelNameLookup();apiAttempted=false;apiSourceCount=0;restoreMasks();room=next;userNames.clear();sharedNames.clear();manualNames.clear();manualValue='';manualPrompted=false;frameStates.clear();remoteCapture=false;lastBroadcast='';captureActive=false;fullScanPending=true;dirtyRoots.clear();localCapture=false;needNames=true;closeNameInput();return true;
+    stopWatching();cancelNameLookup();apiAttempted=false;restoreMasks();room=next;userNames.clear();sharedNames.clear();manualNames.clear();manualValue='';manualPrompted=false;frameStates.clear();remoteCapture=false;lastBroadcast='';captureActive=false;fullScanPending=true;dirtyRoots.clear();localCapture=false;needNames=true;closeNameInput();return true;
   }
   function sharedUpdate(values,capture){
     const incoming=new Set(values.filter(validName).slice(0,100));
@@ -70,7 +70,7 @@
   }
   function broadcast(force=false){
     if(stopped)return;
-    const names=iosManual&&inChatFrame?[]:[...new Set([...manualNames,...userNames])].slice(0,100),capture=localCapture;
+    const names=iosManual?[]:[...userNames].slice(0,100),capture=localCapture;
     const key=JSON.stringify([room,names,capture,manualValue]);
     if(!force&&lastBroadcast===key)return;lastBroadcast=key;
     if(inChatFrame){try{window.parent.postMessage({type:CHANNEL,kind:'state',room,names,capture},HOST);}catch(_){}}
@@ -96,11 +96,11 @@
       if(m.kind==='manual-set'){if(room&&m.room===room&&typeof m.value==='string')setManualName(m.value,true);return;}
       if(m.kind==='capture-intent'){
         if(!room)return;
-        try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,manualValue,requestState:true},FRAME);e.source.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
+        try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:iosManual?[]:[...userNames].slice(0,100),capture:localCapture,manualValue,requestState:true},FRAME);e.source.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
         wakeCapture();return;
       }
       if(room&&m.room===room){frameStates.set(f,{room,at:Date.now(),names:!iosManual&&Array.isArray(m.names)?m.names.filter(validName).slice(0,100):[],capture:m.capture===true});updateFrameStates();}
-      try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,manualValue},FRAME);}catch(_){}
+      try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:iosManual?[]:[...userNames].slice(0,100),capture:localCapture,manualValue},FRAME);}catch(_){}
     }
   }
   let applying = false;
@@ -369,7 +369,6 @@
       }
       if(stopped||epoch!==apiEpoch||room!==id||hostRoom()!==id||!captureActive)return;
       const names=Array.isArray(result?.names)?result.names.filter(validName).slice(0,10):[];
-      apiSourceCount=names.length;
       for(const name of names)addUserNameAliases(name);
       if(names.length){fullScanPending=true;broadcast(true);scheduleApply();}
     }catch(e){
@@ -584,7 +583,7 @@
   function signalCaptureIntent(){
     // One event per capture click. No polling and no relaying the received event again.
     if(inChatFrame){try{window.parent.postMessage({type:CHANNEL,kind:'capture-intent',room},HOST);}catch(_){}}
-    else if(room)for(const f of frames())try{f.contentWindow.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,manualValue,requestState:true},FRAME);f.contentWindow.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
+    else if(room)for(const f of frames())try{f.contentWindow.postMessage({type:CHANNEL,kind:'context',room,names:iosManual?[]:[...userNames].slice(0,100),capture:localCapture,manualValue,requestState:true},FRAME);f.contentWindow.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
   }
   function captureEntry(target){
     const el=target.closest('button,[role="button"],[role="menuitem"],a,[data-testid],[aria-label]');
