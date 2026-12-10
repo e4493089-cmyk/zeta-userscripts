@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         캡처 OOC 제거 · iOS 로더
 // @namespace    zeta-capture-ooc-hide-loader-ios
-// @version      1.0.0
+// @version      1.0.1
 // @description  최신 본체 자동 로더. 구형·신형 GM 통신 지원. 기존 일반판과 동시에 실행하지 마세요.
 // @match        https://zeta-ai.io/*
-// @match        https://frame.pingpong.ai/v1/index.html
+// @match        https://frame.pingpong.ai/v*/index.html
 // @run-at       document-idle
 // @inject-into  content
 // @grant        GM.xmlHttpRequest
@@ -17,7 +17,7 @@
 (async function(){
 'use strict';
 const frame=location.origin==='https://frame.pingpong.ai';
-if(frame?(window===top||location.pathname!=='/v1/index.html'):window!==top||location.origin!=='https://zeta-ai.io')return;
+if(frame?(window===top||!/^\/v\d+\/index\.html$/.test(location.pathname)):window!==top||location.origin!=='https://zeta-ai.io')return;
 const root=document.documentElement,marker='data-zeta-capture-ooc-hide-ios-loader';
 if(!root||root.hasAttribute(marker))return;
 root.setAttribute(marker,'loading');
