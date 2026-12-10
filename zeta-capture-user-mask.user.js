@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.14
+// @version      0.2.15
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
-// @match        https://frame.pingpong.ai/v1/index.html
+// @match        https://frame.pingpong.ai/v*/index.html
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-capture-user-mask.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-capture-user-mask.user.js
 // @run-at       document-start
@@ -17,6 +17,7 @@
   const life = new AbortController();
   let stopped = false;
   const inChatFrame = location.origin === 'https://frame.pingpong.ai';
+  if (inChatFrame && !/^\/v\d+\/index\.html$/.test(location.pathname)) return;
   if (inChatFrame && (new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io' || (document.referrer && new URL(document.referrer).origin !== 'https://zeta-ai.io'))) return;
 
   const MASK_CLASS = 'zeta-capture-user-mask';
