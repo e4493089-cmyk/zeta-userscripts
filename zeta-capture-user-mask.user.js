@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.16
+// @version      0.2.17
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -44,7 +44,7 @@
   function clearRoom(next){
     next=validRoom(next)?next:'';
     if(next===room)return false;
-    restoreMasks();room=next;userNames.clear();sharedNames.clear();frameStates.clear();remoteCapture=false;remoteAt=0;lastBroadcast='';captureActive=false;fullScanPending=true;dirtyRoots.clear();return true;
+    restoreMasks();room=next;userNames.clear();sharedNames.clear();frameStates.clear();diagFrames.clear();remoteCapture=false;remoteAt=0;lastBroadcast='';captureActive=false;fullScanPending=true;dirtyRoots.clear();diagAttemptUntil=0;diagMatches=diagWrapped=diagPasses=diagRejected=diagScanRoots=0;diagEvents.length=0;diag('room-change',{roomKnown:!!room});closeDiag();return true;
   }
   function sharedUpdate(values,capture){
     const incoming=new Set(values.filter(validName).slice(0,100));
@@ -56,7 +56,7 @@
   function updateFrameStates(){
     const ns=new Set();let active=false;
     for(const [frame,v] of frameStates){
-      if(!frame.isConnected||v.room!==room||Date.now()-v.at>12000){frameStates.delete(frame);continue;}
+      if(!frame.isConnected||v.room!==room||Date.now()-v.at>12000){frameStates.delete(frame);diagFrames.delete(frame);continue;}
       for(const n of v.names)ns.add(n);active=active||v.capture;
     }
     sharedUpdate([...ns],active);
@@ -66,7 +66,7 @@
     const names=[...userNames].slice(0,100),capture=localCaptureActive();
     const key=JSON.stringify([room,names,capture,[...sharedNames]]);
     if(!force&&lastBroadcast===key)return;lastBroadcast=key;
-    if(inChatFrame){try{window.parent.postMessage({type:CHANNEL,kind:'state',room,names,capture},HOST);}catch(_){}}
+    if(inChatFrame){try{window.parent.postMessage({type:CHANNEL,kind:'state',room,names,capture,diagnostics:frameDiagPayload()},HOST);}catch(e){diag('bridge-send',{error:diagError(e)});}}
     else for(const f of frames()){
       try{f.contentWindow.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...names,...sharedNames])].slice(0,100),capture},FRAME);}catch(_){}
     }
@@ -77,12 +77,13 @@
       if(e.origin!==HOST||e.source!==window.parent||m.kind!=='context')return;
       remoteAt=Date.now();const changed=clearRoom(m.room);remoteAt=Date.now();
       sharedUpdate(Array.isArray(m.names)?m.names:[],m.capture===true);
+      diag('frame-context',{roomKnown:!!room,sharedNames:sharedNames.size,remoteCapture});
       if(changed){scheduleApply();broadcast(true);}
     }else{
       if(e.origin!==FRAME||m.kind!=='state')return;
       const f=frames().find(el=>el.contentWindow===e.source);if(!f)return;
       if(clearRoom(hostRoom()))scheduleApply();
-      if(room&&m.room===room){frameStates.set(f,{room,at:Date.now(),names:Array.isArray(m.names)?m.names.filter(validName).slice(0,100):[],capture:m.capture===true});updateFrameStates();}
+      if(room&&m.room===room){frameStates.set(f,{room,at:Date.now(),names:Array.isArray(m.names)?m.names.filter(validName).slice(0,100):[],capture:m.capture===true});acceptFrameDiag(f,m.diagnostics);updateFrameStates();diag('frame-state',{linkedFrames:frameStates.size,sharedNames:sharedNames.size,remoteCapture});}
       try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...userNames,...sharedNames])].slice(0,100),capture:localCaptureActive()},FRAME);}catch(_){}
     }
   }
@@ -92,6 +93,72 @@
   let observer = null;
   let fullScanPending = true;
   const dirtyRoots = new Set();
+  const DIAG_VERSION='0.2.17', DIAG_BUTTON='zeta-capture-user-mask-diagnostic-button', DIAG_PANEL='zeta-capture-user-mask-diagnostic-panel', DIAG_MENU='zeta-capture-user-mask-diagnostic-menu';
+  const diagEvents=[], diagFrames=new Map();
+  const diagStages=new Set(['start','room-change','frame-context','frame-state','frame-timeout','bridge-send','capture-open','capture-close','capture-click','save-click','no-room','no-name','no-root','scan','scan-error','restore','diag-open']);
+  const diagKeys=['roomKnown','localCapture','remoteCapture','active','localNames','sharedNames','aliases','userBubbles','labels','logs','previews','controls','saveButtons','roots','masks','frameCount','linkedFrames','bridgeAgeMs','passes','matches','wrapped','rejectedLabels','loaderReady','scanRoots'];
+  let diagAttemptUntil=0,diagPasses=0,diagMatches=0,diagWrapped=0,diagRejected=0,diagScanRoots=0;
+  function diagError(e){return ['Error','TypeError','SyntaxError','SecurityError','NotSupportedError','InvalidStateError','AbortError','ReferenceError','RangeError','QuotaExceededError'].includes(e?.name)?e.name:'Error';}
+  function cleanDiagFields(data){
+    const out={};
+    for(const k of diagKeys){const v=data?.[k];if(typeof v==='boolean')out[k]=v;else if(Number.isFinite(v))out[k]=Math.max(0,Math.min(1000000000,Math.round(v)));}
+    if(typeof data?.error==='string'&&/^[A-Za-z]{1,40}$/.test(data.error))out.error=data.error;
+    return out;
+  }
+  function diag(stage,data={}){
+    if(!diagStages.has(stage))return;
+    const fields=cleanDiagFields(data),prev=diagEvents.at(-1);
+    if(prev?.stage===stage&&JSON.stringify(prev.data)===JSON.stringify(fields))return;
+    diagEvents.push({at:Date.now(),stage,data:fields});
+    if(diagEvents.length>60)diagEvents.shift();
+  }
+  function count(selector){try{return document.querySelectorAll(selector).length;}catch(_){return 0;}}
+  function diagSnapshot(){
+    let roots=0,local=false;try{roots=getCaptureRoots().length;local=localCaptureActive();}catch(_){}
+    return cleanDiagFields({roomKnown:!!room,localCapture:local,remoteCapture,active:captureActive,localNames:userNames.size,sharedNames:sharedNames.size,aliases:sortedNames().length,userBubbles:count(USER),labels:count(LABEL),logs:count(LOG),previews:count(PREVIEW),controls:count(CONTROLS),saveButtons:count(SAVE),roots,masks:count('.'+MASK_CLASS),frameCount:frames().length,linkedFrames:frameStates.size,bridgeAgeMs:remoteAt?Date.now()-remoteAt:0,passes:diagPasses,matches:diagMatches,wrapped:diagWrapped,rejectedLabels:diagRejected,scanRoots:diagScanRoots,loaderReady:document.documentElement?.getAttribute('data-zeta-capture-user-mask-ios-loader')==='ready'});
+  }
+  function frameDiagPayload(){return {snapshot:diagSnapshot(),events:diagEvents.slice(-25)};}
+  function acceptFrameDiag(f,data){
+    if(!data||typeof data!=='object')return;
+    const events=Array.isArray(data.events)?data.events.slice(-25).filter(e=>diagStages.has(e?.stage)).map(e=>({stage:e.stage,data:cleanDiagFields(e.data)})):[];
+    diagFrames.set(f,{at:Date.now(),snapshot:cleanDiagFields(data.snapshot),events});
+  }
+  function report(){
+    const child=[...diagFrames.entries()].filter(([f,v])=>f.isConnected&&Date.now()-v.at<12000).map(([,v])=>({snapshot:v.snapshot,events:v.events}));
+    return JSON.stringify({version:DIAG_VERSION,context:inChatFrame?'iframe':'parent',sceneVersion:inChatFrame?(location.pathname.match(/^\/v(\d+)\//)?.[1]||'unknown'):null,environment:/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1?'iOS':/Android/.test(navigator.userAgent)?'Android':'desktop',snapshot:diagSnapshot(),events:diagEvents.map(e=>({stage:e.stage,data:e.data})),frames:child},null,2);
+  }
+  function ownDiag(el){return !!el?.closest?.('#'+DIAG_BUTTON+',#'+DIAG_PANEL+',#'+DIAG_MENU);}
+  function closeDiag(){document.getElementById(DIAG_PANEL)?.remove();}
+  function showDiagnostics(){
+    if(!document.body)return;
+    closeDiag();diag('diag-open');
+    const box=document.createElement('div');box.id=DIAG_PANEL;box.setAttribute('role','dialog');box.setAttribute('aria-label','이름 가리기 오류 진단');
+    box.style.cssText='position:fixed;top:12%;left:12px;right:12px;max-width:480px;margin:auto;z-index:2147483647;background:#fff;color:#374151;border:1px solid #ddd;border-radius:12px;padding:14px;font:13px/1.5 system-ui;box-shadow:0 8px 32px #0003;';
+    const title=document.createElement('strong');title.textContent='이름 가리기 · 오류 진단';
+    const hint=document.createElement('div');hint.textContent='문제가 있는 방에서 캡처를 시도한 뒤 로그를 복사해 주세요. 이름과 대화 원문은 포함하지 않습니다.';hint.style.cssText='margin:6px 0;color:#6b7280;font-size:12px;';
+    const area=document.createElement('textarea');area.readOnly=true;area.style.cssText='display:block;width:100%;height:35vh;box-sizing:border-box;margin:8px 0;background:#f5f5f5;color:#374151;border:0;border-radius:6px;padding:8px;font:11px/1.4 monospace;';
+    const btn=(text,handler)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.style.cssText='border:0;background:#f1f3f5;color:#374151;border-radius:6px;padding:8px 12px;margin-right:6px;font:inherit';b.onclick=handler;return b;};
+    const refresh=()=>{area.value=report();};
+    const copy=btn('로그 복사',async()=>{refresh();try{await navigator.clipboard.writeText(area.value);copy.textContent='복사 완료';}catch(_){area.focus();area.select();try{if(document.execCommand('copy')){copy.textContent='복사 완료';return;}}catch(_){}copy.textContent='선택된 로그를 복사해 주세요';}});
+    box.append(title,hint,area,copy,btn('새로 읽기',refresh),btn('닫기',closeDiag));document.body.append(box);refresh();
+  }
+  function updateDiagUI(){
+    if(!document.body)return;
+    const active=!!room&&(captureActive||Date.now()<diagAttemptUntil);
+    let b=document.getElementById(DIAG_BUTTON);
+    if(active&&!b){
+      b=document.createElement('button');b.id=DIAG_BUTTON;b.type='button';b.textContent='이름 가리기 진단';
+      b.style.cssText='position:fixed;right:12px;bottom:calc(102px + env(safe-area-inset-bottom));z-index:2147483645;border:1px solid #ddd;border-radius:8px;background:#fff;color:#6b7280;padding:6px 9px;font:11px system-ui;box-shadow:0 2px 8px #0001';
+      b.onclick=showDiagnostics;document.body.append(b);
+    }else if(!active&&b)b.remove();
+    if(!room){document.getElementById(DIAG_MENU)?.remove();return;}
+    const anchor=[...document.querySelectorAll('button')].find(el=>!ownDiag(el)&&/^(대화 캡처|Capture chat)$/i.test(normalizeText(el.textContent)));
+    if(anchor&&!document.getElementById(DIAG_MENU)){
+      const menu=document.createElement('button');menu.id=DIAG_MENU;menu.type='button';menu.textContent='이름 가리기 오류 진단';menu.style.cssText='display:block;width:100%;text-align:left;border:0;background:transparent;color:inherit;opacity:.7;font:inherit;font-size:11px;padding:6px 12px';
+      menu.onclick=e=>{e.preventDefault();e.stopPropagation();showDiagnostics();};anchor.after(menu);
+    }
+  }
+
 
   function installStyle() {
     if (document.getElementById(STYLE_ID)) return;
@@ -128,7 +195,7 @@
 
   function addUserNameAliases(name) {
     const normalized = normalizeText(name);
-    if (!validName(normalized)||userNames.size>=100&&!userNames.has(normalized)) return;
+    if (!validName(normalized)||userNames.size>=100&&!userNames.has(normalized)) {diagRejected++;return;}
 
     userNames.add(normalized);
 
@@ -226,6 +293,7 @@
       pattern.lastIndex=0;const changes=new Map();let m;
       while((m=pattern.exec(run.text))){
         if(!m[0]){pattern.lastIndex++;continue;}
+        diagMatches++;
         const end=m.index+m[0].length;
         for(const p of run.parts){
           if(p.end<=m.index)continue;if(p.start>=end)break;if(p.masked)continue;
@@ -239,7 +307,7 @@
         for(const [a,b] of spans){
           if(a>at)frag.append(document.createTextNode(p.value.slice(at,a)));
           const mask=document.createElement('span');mask.className=MASK_CLASS;
-          mask.dataset.zetaCaptureOriginal=p.value.slice(a,b);mask.textContent=toSquares(p.value.slice(a,b));frag.append(mask);at=b;
+          mask.dataset.zetaCaptureOriginal=p.value.slice(a,b);mask.textContent=toSquares(p.value.slice(a,b));frag.append(mask);diagWrapped++;at=b;
         }
         if(at<p.value.length)frag.append(document.createTextNode(p.value.slice(at)));
         p.node.parentNode.replaceChild(frag,p.node);
@@ -258,6 +326,7 @@
   function restoreMasks() {
     const masks = document.querySelectorAll(`.${MASK_CLASS}`);
     if (!masks.length) return;
+    diag('restore',{masks:masks.length});
 
     applying = true;
     try {
@@ -270,13 +339,16 @@
     }
   }
 
-  function apply() {
+  function apply(){
+    try{applyInternal();}catch(e){diag('scan-error',{error:diagError(e)});console.warn('[캡처 이름 가리기] 진단',diagError(e));}finally{try{updateDiagUI();}catch(_){}}
+  }
+  function applyInternal() {
     scheduled = false;
     if (stopped) return;
     if (applying) return;
 
     if(!inChatFrame)clearRoom(hostRoom());
-    if(!room)return;
+    if(!room){diag('no-room',{roomKnown:false});return;}
     installStyle();
     const previousNameCount = userNames.size;
     collectUserNames();
@@ -284,6 +356,7 @@
 
     const wasActive = captureActive;
     captureActive = isCaptureActive();
+    if(wasActive!==captureActive)diag(captureActive?'capture-open':'capture-close',{active:captureActive,localCapture:localCaptureActive(),remoteCapture});
     broadcast();
     if (!captureActive) {
       restoreMasks();
@@ -293,7 +366,7 @@
       return;
     }
 
-    if (!userNames.size&&!sharedNames.size) {fullScanPending=true;return;}
+    if (!userNames.size&&!sharedNames.size) {diag('no-name',{userBubbles:count(USER),labels:count(LABEL),localNames:userNames.size,sharedNames:sharedNames.size});fullScanPending=true;return;}
 
     applying = true;
     try {
@@ -301,7 +374,10 @@
       dirtyRoots.clear();
       fullScanPending = false;
       const pattern = maskPattern();
+      diagPasses++;diagMatches=0;diagWrapped=0;diagScanRoots=roots.length;
+      if(!roots.length)diag('no-root',{roots:0,logs:count(LOG),previews:count(PREVIEW)});
       roots.filter(root => !roots.some(other => other !== root && other.contains(root))).forEach(root => wrapMatchesInRoot(root, pattern));
+      diag('scan',{scanRoots:diagScanRoots,matches:diagMatches,wrapped:diagWrapped,masks:count('.'+MASK_CLASS),aliases:sortedNames().length});
     } finally {
       applying = false;
       observer?.takeRecords();
@@ -318,6 +394,7 @@
   }
 
   function start() {
+    diag('start',{roomKnown:!!room});
     installStyle();
     collectUserNames();
     apply();
@@ -328,7 +405,8 @@
       if(!inChatFrame&&clearRoom(hostRoom())){scheduleApply();return;}
       for(const rec of records){
         const el=rec.target instanceof Element?rec.target:rec.target.parentElement;
-        if(!el||el.closest('.'+MASK_CLASS))continue;
+        if(!el||el.closest('.'+MASK_CLASS)||ownDiag(el))continue;
+        const ownNodes=[...rec.addedNodes,...rec.removedNodes];if(ownNodes.length&&ownNodes.every(n=>n instanceof Element&&ownDiag(n)))continue;
         const changed=[...rec.addedNodes,...rec.removedNodes];
         if(el.closest(captureSelector)||changed.some(n=>relevant(n,captureSelector))){scheduleApply();continue;}
         if(captureActive&&(el.closest(LOG+','+PREVIEW+',[data-sentry-component="BodyView"],[data-index][data-key]')||changed.some(n=>relevant(n,LOG+','+PREVIEW)))){scheduleApply(el);continue;}
@@ -340,8 +418,9 @@
     bridgeTimer=setInterval(()=>{
       if(stopped)return;
       if(!inChatFrame){if(clearRoom(hostRoom()))scheduleApply();updateFrameStates();}
-      else if(remoteAt&&Date.now()-remoteAt>12000){sharedUpdate([],false);remoteAt=0;}
+      else if(remoteAt&&Date.now()-remoteAt>12000){diag('frame-timeout',{roomKnown:!!room});sharedUpdate([],false);remoteAt=0;}
       if(room||inChatFrame){if(isCaptureActive()!==captureActive)scheduleApply();broadcast(true);}
+      try{updateDiagUI();}catch(_){}
     },2000);
     broadcast(true);
 
@@ -354,12 +433,14 @@
       'click',
       event => {
         const target = event.target instanceof Element ? event.target : null;
-        if (!target) return;
+        if (!target||ownDiag(target)) return;
 
         if(target.closest(SAVE)){
-          fullScanPending=true;apply();
+          diag('save-click');closeDiag();document.getElementById(DIAG_BUTTON)?.remove();
+          fullScanPending=true;try{applyInternal();}catch(e){diag('scan-error',{error:diagError(e)});}
           if(!sortedNames().length)console.warn('[캡처 이름 가리기] 사용자 이름을 찾지 못했습니다. 저장 전 화면을 확인하세요.');
         }else if(target.closest(captureSelector)||/^(대화 캡처|캡처|Capture|Capture chat)$/i.test(normalizeText(target.closest('button')?.textContent))){
+          diagAttemptUntil=Date.now()+60000;diag('capture-click');
           scheduleApply();setTimeout(()=>scheduleApply(),250);
         }
       },
@@ -371,6 +452,7 @@
     stopped = true;
     life.abort();
     clearInterval(bridgeTimer);
+    closeDiag();document.getElementById(DIAG_BUTTON)?.remove();document.getElementById(DIAG_MENU)?.remove();
     observer?.disconnect();
     restoreMasks();
     dirtyRoots.clear();
