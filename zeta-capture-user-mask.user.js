@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.25
+// @version      0.2.26
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -29,8 +29,8 @@
   let apiAttempted=false,apiPending=false,apiEpoch=0,apiAbort=null,apiSourceCount=0;
   let manualValue='',manualPrompted=false;
   const HOST='https://zeta-ai.io',FRAME='https://frame.pingpong.ai',CHANNEL='zeta-capture-mask-room-v2';
-  const USER='[data-sentry-component="RightTextContent"],[data-sentry-component="UserMessage"],[data-sentry-component="UserMessageContent"],.bg-bubble-user,[data-testid="user-message"],[data-testid="message-user"],[data-message-role="user"],[data-role="user"],[data-author="user"],[data-author-role="user"],[data-message-author-role="user"],[data-sender="user"]';
-  const NONUSER='[data-sentry-component="LeftTextContent"],[data-sentry-component="NarratorBubble"],[data-message-role="assistant"],[data-role="assistant"],[data-author="assistant"],[data-author-role="assistant"],[data-message-author-role="assistant"],[data-role="narrator"],[data-message-role="narrator"],.swiper-slide';
+  const USER='[data-sentry-component="RightContentView"],[data-sentry-component="RightTextContent"],[data-sentry-component="UserMessage"],[data-sentry-component="UserMessageContent"],.bg-bubble-user,[data-testid="user-message"],[data-testid="message-user"],[data-message-role="user"],[data-role="user"],[data-author="user"],[data-author-role="user"],[data-message-author-role="user"],[data-sender="user"]';
+  const NONUSER='[data-sentry-component="LeftContentView"],[data-sentry-component="LeftTextContent"],[data-sentry-component="NarratorBubble"],[data-message-role="assistant"],[data-role="assistant"],[data-author="assistant"],[data-author-role="assistant"],[data-message-author-role="assistant"],[data-role="narrator"],[data-message-role="narrator"],.swiper-slide';
   const ROW='[data-sentry-component="BodyView"],[data-index][data-key],[data-message-id],[data-testid="chat-message"],[role="listitem"]';
   const LABEL='.caption1,[data-sentry-component="MessageSenderName"],[data-testid="message-sender-name"],[data-testid="user-name"]';
   const LOG='[role="log"][aria-label="Chat messages"],[role="log"]:has([data-index][data-key]),[role="log"]:has([data-sentry-component="RightTextContent"])';
@@ -112,7 +112,7 @@
   let observer = null, observing=false, wakeUntil=0, wakeTimer=0, rafId=0;
   let fullScanPending = true;
   const dirtyRoots = new Set();
-  const DIAG_VERSION='0.2.25', DIAG_BUTTON='zeta-capture-user-mask-diagnostic-button', DIAG_PANEL='zeta-capture-user-mask-diagnostic-panel', DIAG_MENU='zeta-capture-user-mask-diagnostic-menu';
+  const DIAG_VERSION='0.2.26', DIAG_BUTTON='zeta-capture-user-mask-diagnostic-button', DIAG_PANEL='zeta-capture-user-mask-diagnostic-panel', DIAG_MENU='zeta-capture-user-mask-diagnostic-menu';
   const diagEvents=[], diagFrames=new Map();
   const diagStages=new Set(['start','room-change','frame-context','frame-state','frame-timeout','bridge-send','capture-open','capture-close','capture-click','save-click','no-room','no-name','no-root','scan','scan-error','restore','diag-open','watch-start','watch-stop','pre-capture-names','layout-fallback','manual-name','manual-clear','api-start','api-direct','api-page','api-found','api-empty','api-error']);
   const diagKeys=['roomKnown','localCapture','remoteCapture','active','localNames','sharedNames','aliases','userBubbles','labels','logs','previews','controls','saveButtons','roots','masks','frameCount','linkedFrames','bridgeAgeMs','passes','matches','wrapped','rejectedLabels','loaderReady','scanRoots','manualNames','layoutChecked','layoutRight','layoutLeft','layoutAmbiguous','semanticLabels','observerActive','apiPending','apiAttempted','apiNames','httpStatus'];
@@ -180,8 +180,8 @@
     const manualRow=document.createElement('div');manualRow.append(manual,btn('이름 적용',setManual),btn('직접 지정 해제',resetManual),manualHint);
     box.append(title,hint,manualRow,area,copy,btn('새로 읽기',refresh),btn('닫기',closeDiag));document.body.append(box);refresh();
   }
-  // iOS uses only the text the user enters. The parent is the room-scoped
-  // source of truth; no automatic names, API requests or diagnostic collection.
+  // iOS uses an explicitly detected or manually entered name. The parent is
+  // the room-scoped source of truth; no API requests or diagnostic collection.
   function setIOSName(value,send){
     if(!iosManual||!room||typeof value!=='string')return;
     const name=value.trim();
@@ -300,19 +300,73 @@
     }
   }
 
-  // Name acquisition: original right-side label selectors, no geometry or layout heuristics.
-  const NAME_LABEL='[data-sentry-component="RightTextContent"] .caption1,.items-end:has(> div > .bg-bubble-user) > .caption1,[data-testid="user-message"] [data-testid="message-sender-name"],[data-testid="user-message"] .caption1,[data-message-role="user"] .caption1,[data-testid="user-name"]';
-  function collectUserNames(){
-    if(iosManual||!room)return;
-    diagLayout={checked:0,right:0,left:0,ambiguous:0,semantic:0};
-    for(const el of document.querySelectorAll(NAME_LABEL)){
-      if(el.closest(NONUSER+',.chat,pre,code,table,[data-sentry-component="InfoBoxContent"]'))continue;
-      let source=el;
-      if(el.querySelector('.'+MASK_CLASS)){source=el.cloneNode(true);source.querySelectorAll('.'+MASK_CLASS).forEach(mask=>mask.replaceWith(mask.dataset.zetaCaptureOriginal||''));}
-      const name=normalizeText(source.textContent).replace(/^@+\s*/,'').replace(/:\s*$/,'');
-      if(!validName(name)){diagRejected++;continue;}
-      addUserNameAliases(name);diagLayout.semantic++;
+  // Read only explicit user-side DOM markers on capture entry, not while chatting.
+  const NAME_LABEL='[data-sentry-component="RightContentView"] .caption1,[data-sentry-component="RightTextContent"] .caption1,.items-end:has(> div > .bg-bubble-user) > .caption1,[data-testid="user-message"] [data-testid="message-sender-name"],[data-testid="user-message"] .caption1,[data-message-role="user"] .caption1,[data-testid="user-name"]';
+  const NAME_DIVIDERS=[
+    ['[data-key="player-character-divider"]','.caption1 .caption1'],
+    ['#selected-player-character-content','[data-sentry-component="grayRichTags"]'],
+    ['[data-sentry-component="PlayerCharacterDivider"]','[data-sentry-component="renderGray"]']
+  ];
+  const NAME_SKIP=NONUSER+',.chat,pre,code,table,[data-sentry-component="InfoBoxContent"],[hidden],[aria-hidden="true"],[inert]';
+  const RIGHT_VIEW='[data-sentry-component="RightContentView"],[data-sentry-component="RightTextContent"]';
+  function cleanDetectedName(value){
+    if(typeof value!=='string')return '';
+    const n=normalizeText(value).replace(/^@+\s*/,'').replace(/:\s*$/,'');
+    return validName(n)&&n.length<=48&&!/^(?:zeta|제타|\{\{\s*user\s*\}\}|캐릭터|character|프로필 이미지|profile image|(?:오전|오후)?\s*\d{1,2}:\d{2}|https?:.*|data:.*|blob:.*)$/iu.test(n)?n:'';
+  }
+  function readNameLabel(el){
+    if(!el||el.closest(NAME_SKIP)||ownDiag(el))return '';
+    let source=el;
+    if(el.querySelector('.'+MASK_CLASS)){source=el.cloneNode(true);source.querySelectorAll('.'+MASK_CLASS).forEach(mask=>mask.replaceWith(mask.dataset.zetaCaptureOriginal||''));}
+    return cleanDetectedName(source.textContent);
+  }
+  function readAvatarName(img){
+    if(!img||img.closest(NAME_SKIP)||ownDiag(img))return '';
+    const alt=normalizeText(img.getAttribute('alt'));
+    const match=alt.match(/^(.+?)\s*(?:캐릭터\s*)?프로필\s*이미지$/u)||alt.match(/^profile\s+image\s+of\s+(.+)$/iu);
+    return cleanDetectedName(match?.[1]||'');
+  }
+  function userAvatar(img){
+    const picture=img.closest('picture'),source=picture?.querySelector('source');
+    return [img.currentSrc,img.getAttribute('src'),img.getAttribute('srcset'),source?.getAttribute('srcset')].some(v=>typeof v==='string'&&v.toLowerCase().includes('user-plot-chat-profile-image'));
+  }
+  function discoverDomNames(){
+    // A selected-player divider is stronger evidence than a past message label.
+    for(const [root,selector] of NAME_DIVIDERS){
+      const names=new Set();
+      for(const el of document.querySelectorAll(root)){
+        const n=readNameLabel(el.querySelector(selector));if(n)names.add(n);
+      }
+      if(names.size)return [...names];
     }
+    const names=new Set();
+    for(const el of document.querySelectorAll(NAME_LABEL)){const n=readNameLabel(el);if(n)names.add(n);}
+    if(names.size)return [...names];
+    // Avatar alt text is valid only within an explicit user-side wrapper or
+    // a chat log with a user-specific image path. Never inspect NPC avatars.
+    for(const view of document.querySelectorAll(RIGHT_VIEW)){
+      for(const img of view.querySelectorAll('img[alt]')){const n=readAvatarName(img);if(n)names.add(n);}
+    }
+    if(names.size)return [...names];
+    for(const log of document.querySelectorAll(LOG)){
+      for(const img of log.querySelectorAll('img[alt]')){
+        if(!userAvatar(img))continue;
+        const n=readAvatarName(img);if(n)names.add(n);
+      }
+    }
+    return [...names];
+  }
+  function collectUserNames(){
+    if(!room)return;
+    if(iosManual){
+      // Manual edits always win; ambiguous automatic results require input.
+      if(manualValue||manualPrompted)return;
+      const names=discoverDomNames();
+      if(names.length===1)setIOSName(names[0],true);
+      return;
+    }
+    diagLayout={checked:0,right:0,left:0,ambiguous:0,semantic:0};
+    for(const name of discoverDomNames()){addUserNameAliases(name);diagLayout.semantic++;}
   }
 
   // Shared by the normal script and the isolated iOS page helper. No tokens,
@@ -559,7 +613,7 @@
     }
     watchCapture();clearTimeout(wakeTimer);wakeTimer=0;wakeUntil=0;
     installStyle();
-    if(!iosManual&&(!wasActive||needNames)){const previousNameCount=userNames.size;needNames=false;collectUserNames();if(userNames.size!==previousNameCount)fullScanPending=true;}
+    if((!iosManual||localCapture)&&(!wasActive||needNames)){const previousNameCount=userNames.size;needNames=false;collectUserNames();if(userNames.size!==previousNameCount)fullScanPending=true;}
     broadcast();
     if(iosManual&&!manualNames.size){fullScanPending=true;return;}
     if (!userNames.size&&!sharedNames.size&&!manualNames.size) {diag('no-name',{userBubbles:count(USER),labels:count(LABEL),localNames:userNames.size,sharedNames:sharedNames.size});fullScanPending=true;void lookupNames();return;}
@@ -622,7 +676,7 @@
     if(stopped)return;
     // Discover names before capture mode replaces the ordinary chat DOM.
     // This runs only on an explicit capture action, never during ordinary chat.
-    if(!iosManual&&!captureActive&&room){try{collectUserNames();diag('pre-capture-names',{localNames:userNames.size,aliases:sortedNames().length});broadcast();}catch(e){diag('scan-error',{error:diagError(e)});}}
+    if(!captureActive&&room&&(!iosManual||inChatFrame)){try{collectUserNames();diag('pre-capture-names',{localNames:userNames.size,aliases:sortedNames().length});broadcast();}catch(e){diag('scan-error',{error:diagError(e)});}}
     // Temporary observation only after an explicit capture action, to catch asynchronous UI mounting.
     needNames=true;fullScanPending=true;
     if(!captureActive){wakeUntil=Date.now()+3000;watchCapture();clearTimeout(wakeTimer);wakeTimer=setTimeout(()=>{wakeTimer=0;if(!captureActive)stopWatching();},3050);}
