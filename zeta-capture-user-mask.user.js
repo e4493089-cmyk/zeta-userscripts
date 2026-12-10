@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.15
+// @version      0.2.16
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -18,12 +18,74 @@
   let stopped = false;
   const inChatFrame = location.origin === 'https://frame.pingpong.ai';
   if (inChatFrame && !/^\/v\d+\/index\.html$/.test(location.pathname)) return;
-  if (inChatFrame && (new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io' || (document.referrer && new URL(document.referrer).origin !== 'https://zeta-ai.io'))) return;
+  if(inChatFrame&&(window===window.parent||document.referrer&&new URL(document.referrer).origin!=='https://zeta-ai.io'))return;
+  if(!inChatFrame&&(location.origin!=='https://zeta-ai.io'||window!==window.top))return;
 
   const MASK_CLASS = 'zeta-capture-user-mask';
   const STYLE_ID = 'zeta-capture-user-mask-style';
 
-  const userNames = new Set();
+  const userNames = new Set(), sharedNames=new Set();
+  const HOST='https://zeta-ai.io',FRAME='https://frame.pingpong.ai',CHANNEL='zeta-capture-mask-room-v2';
+  const USER='[data-sentry-component="RightTextContent"],.bg-bubble-user,[data-testid="user-message"],[data-message-role="user"]';
+  const LABEL='.caption1,[data-sentry-component="MessageSenderName"],[data-testid="message-sender-name"],[data-testid="user-name"]';
+  const LOG='[role="log"][aria-label="Chat messages"],[role="log"]:has([data-index][data-key]),[role="log"]:has([data-sentry-component="RightTextContent"])';
+  const SAVE='button[aria-label="Save captured image"],button[aria-label="Share captured image"],button[aria-label="캡처 이미지 저장"],button[aria-label="캡처 이미지 공유"],[data-testid="capture-preview-save"],[data-testid="capture-preview-share"]';
+  const PREVIEW='[data-sentry-component="CapturePreview"],[data-testid="capture-preview"],[data-capture-page],section:has(> header :is('+SAVE+')),div.absolute.inset-0:has(> header :is('+SAVE+'))';
+  const CONTROLS='[data-sentry-component="CaptureModeHeader"],[data-sentry-component="CaptureModeBottom"],[data-testid="capture-mode-header-clear"],[data-testid="capture-mode-header-back"],[data-sentry-component="ChatMessageCaptureSelector"],button[aria-label="Select message to capture"],button[aria-label="캡처할 메시지 선택"]';
+  const captureSelector=CONTROLS+','+PREVIEW+','+SAVE;
+  const hostRoom=()=>location.pathname.match(/\/rooms\/([A-Za-z0-9_-]{1,100})(?:\/|$)/)?.[1]||'';
+  const validRoom=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
+  const validName=v=>typeof v==='string'&&v.length>0&&v.length<=100&&!/[\r\n<>■]/.test(v);
+  const isScene=f=>{try{const u=new URL(f.src,location.href);return u.origin===FRAME&&/^\/v\d+\/index\.html$/.test(u.pathname);}catch(_){return false;}};
+  const frames=()=>[...document.querySelectorAll('iframe')].filter(f=>f.contentWindow&&isScene(f));
+  const frameStates=new Map();
+  let room=inChatFrame?'':hostRoom(),remoteCapture=false,remoteAt=0,bridgeTimer=0,lastBroadcast='';
+  function visible(el){return el.isConnected&&!el.closest('[hidden],[aria-hidden="true"],[inert]')&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden';}
+  function clearRoom(next){
+    next=validRoom(next)?next:'';
+    if(next===room)return false;
+    restoreMasks();room=next;userNames.clear();sharedNames.clear();frameStates.clear();remoteCapture=false;remoteAt=0;lastBroadcast='';captureActive=false;fullScanPending=true;dirtyRoots.clear();return true;
+  }
+  function sharedUpdate(values,capture){
+    const incoming=new Set(values.filter(validName).slice(0,100));
+    const changed=JSON.stringify([...sharedNames].sort())!==JSON.stringify([...incoming].sort())||remoteCapture!==capture;
+    sharedNames.clear();for(const n of incoming)sharedNames.add(n);
+    remoteCapture=capture;
+    if(changed)scheduleApply();
+  }
+  function updateFrameStates(){
+    const ns=new Set();let active=false;
+    for(const [frame,v] of frameStates){
+      if(!frame.isConnected||v.room!==room||Date.now()-v.at>12000){frameStates.delete(frame);continue;}
+      for(const n of v.names)ns.add(n);active=active||v.capture;
+    }
+    sharedUpdate([...ns],active);
+  }
+  function broadcast(force=false){
+    if(stopped)return;
+    const names=[...userNames].slice(0,100),capture=localCaptureActive();
+    const key=JSON.stringify([room,names,capture,[...sharedNames]]);
+    if(!force&&lastBroadcast===key)return;lastBroadcast=key;
+    if(inChatFrame){try{window.parent.postMessage({type:CHANNEL,kind:'state',room,names,capture},HOST);}catch(_){}}
+    else for(const f of frames()){
+      try{f.contentWindow.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...names,...sharedNames])].slice(0,100),capture},FRAME);}catch(_){}
+    }
+  }
+  function bridge(e){
+    const m=e.data;if(stopped||m?.type!==CHANNEL)return;
+    if(inChatFrame){
+      if(e.origin!==HOST||e.source!==window.parent||m.kind!=='context')return;
+      remoteAt=Date.now();const changed=clearRoom(m.room);remoteAt=Date.now();
+      sharedUpdate(Array.isArray(m.names)?m.names:[],m.capture===true);
+      if(changed){scheduleApply();broadcast(true);}
+    }else{
+      if(e.origin!==FRAME||m.kind!=='state')return;
+      const f=frames().find(el=>el.contentWindow===e.source);if(!f)return;
+      if(clearRoom(hostRoom()))scheduleApply();
+      if(room&&m.room===room){frameStates.set(f,{room,at:Date.now(),names:Array.isArray(m.names)?m.names.filter(validName).slice(0,100):[],capture:m.capture===true});updateFrameStates();}
+      try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...userNames,...sharedNames])].slice(0,100),capture:localCaptureActive()},FRAME);}catch(_){}
+    }
+  }
   let applying = false;
   let scheduled = false;
   let captureActive = false;
@@ -54,21 +116,19 @@
   }
 
   function normalizeText(value) {
-    return String(value || '').replace(/\s+/g, ' ').trim();
+    return String(value || '').replace(/[\u200B-\u200D\uFEFF]/g,'').replace(/\s+/g, ' ').trim();
   }
 
-  function isCaptureActive() {
-    return !!document.querySelector(
-      ':is([data-sentry-component="CaptureModeHeader"], :is([data-testid="capture-mode-header-clear"], [data-testid="capture-mode-header-back"])), ' +
-      '[data-sentry-component="CaptureModeBottom"], ' +
-      ':is([data-sentry-component="CapturePreview"], div.absolute.inset-0:has(> header button[aria-label="Save captured image"]), div.absolute.inset-0:has(> header button[aria-label="Share captured image"])), ' +
-      ':is([data-sentry-component="ChatMessageCaptureSelector"], button[aria-label="Select message to capture"])'
-    );
+  function localCaptureActive(){
+    return [...document.querySelectorAll(captureSelector)].some(visible);
+  }
+  function isCaptureActive(){
+    return localCaptureActive()||remoteCapture;
   }
 
   function addUserNameAliases(name) {
     const normalized = normalizeText(name);
-    if (!normalized) return;
+    if (!validName(normalized)||userNames.size>=100&&!userNames.has(normalized)) return;
 
     userNames.add(normalized);
 
@@ -83,19 +143,29 @@
     }
   }
 
-  function collectUserNames() {
-    document
-      .querySelectorAll('[data-sentry-component="RightTextContent"] .caption1, .items-end:has(> div > .bg-bubble-user) > .caption1')
-      .forEach(el => {
-        if (el.closest('.swiper-slide')) return;
-
-        const copy = el.cloneNode(true);
-        copy.querySelectorAll('.' + MASK_CLASS).forEach(mask => mask.replaceWith(mask.dataset.zetaCaptureOriginal || ''));
-        const name = normalizeText(copy.textContent);
-        if (!name) return;
-
-        addUserNameAliases(name);
-      });
+  function collectUserNames(){
+    if(!room)return;
+    const take=label=>{
+      if(label.closest('.swiper-slide,[data-sentry-component="LeftTextContent"],.chat,pre,code,table,[data-sentry-component="InfoBoxContent"]'))return;
+      const copy=label.cloneNode(true);
+      copy.querySelectorAll('.'+MASK_CLASS).forEach(mask=>mask.replaceWith(mask.dataset.zetaCaptureOriginal||''));
+      addUserNameAliases(normalizeText(copy.textContent).replace(/^@+\s*/,'').replace(/:\s*$/,''));
+    };
+    // Read the user's own label inside its bubble or local message wrapper only.
+    for(const bubble of document.querySelectorAll(USER)){
+      if(bubble.closest('.swiper-slide,[data-sentry-component="LeftTextContent"]'))continue;
+      for(const label of bubble.querySelectorAll(LABEL))take(label);
+      let p=bubble.parentElement;
+      for(let depth=0;p&&depth<4;depth++,p=p.parentElement){
+        if(p.matches(LOG)||p.querySelector('[data-sentry-component="LeftTextContent"]')||p.querySelectorAll('.bg-bubble-user').length>1)break;
+        for(const label of p.querySelectorAll(LABEL)){
+          const other=label.closest(USER);
+          if(other&&other!==bubble&&!other.contains(bubble)&&!bubble.contains(other))continue;
+          take(label);
+        }
+        if(p.matches('[data-sentry-component="BodyView"],[data-index][data-key],[data-sentry-component="RightTextContent"]'))break;
+      }
+    }
   }
 
   function escapeRegExp(value) {
@@ -103,14 +173,14 @@
   }
 
   function sortedNames() {
-    return [...userNames]
+    return [...new Set([...userNames,...sharedNames])]
       .filter(Boolean)
       .sort((a, b) => b.length - a.length);
   }
 
   function toSquares(text) {
     return Array.from(text)
-      .map(ch => /\s/.test(ch) ? ch : '■')
+      .map(ch => /\s/.test(ch) ? ch : /[\u200B-\u200D\uFEFF]/.test(ch)?'':'■')
       .join('');
   }
 
@@ -130,88 +200,58 @@
     const key = JSON.stringify(names);
     if (key !== cachedPatternNames) {
       cachedPatternNames = key;
-      cachedPattern = names.length ? new RegExp(names.map(escapeRegExp).join('|'), 'g') : null;
+      cachedPattern = names.length ? new RegExp(names.map(n=>n.split(/\s+/).map(p=>Array.from(p).map(escapeRegExp).join('[\\u200B-\\u200D\\uFEFF]*')).join('\\s+')).join('|'), 'gu') : null;
     }
     if (cachedPattern) cachedPattern.lastIndex = 0;
     return cachedPattern;
   }
 
-  function wrapMatchesInRoot(root, pattern) {
-    if (!root || !root.isConnected || !pattern) return;
-    const walker = document.createTreeWalker(
-      root,
-      NodeFilter.SHOW_TEXT,
-      {
-        acceptNode(node) {
-          if (textNodeShouldBeIgnored(node)) return NodeFilter.FILTER_REJECT;
-
-          const value = node.nodeValue || '';
-          pattern.lastIndex = 0;
-          return pattern.test(value)
-            ? NodeFilter.FILTER_ACCEPT
-            : NodeFilter.FILTER_REJECT;
+  const BLOCK='div,p,li,section,article,header,footer,button,td,th,pre,blockquote,h1,h2,h3,h4,h5,h6,[role="listitem"]';
+  const SKIP='script,style,noscript,textarea,input,select,option,[contenteditable="true"],svg';
+  function wrapMatchesInRoot(root,pattern){
+    if(!root?.isConnected||!pattern)return;
+    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode(node){
+      return !node.parentElement||node.parentElement.closest(SKIP)||!node.nodeValue?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;
+    }});
+    const runs=[];let run=null,node;
+    while((node=walker.nextNode())){
+      const parent=node.parentElement,mask=parent.closest('.'+MASK_CLASS);
+      const block=parent.closest(BLOCK),anchor=block&&root.contains(block)?block:root;
+      const value=mask?mask.dataset.zetaCaptureOriginal||'':node.nodeValue;
+      if(!value)continue;
+      if(!run||run.anchor!==anchor){run={anchor,text:'',parts:[]};runs.push(run);}
+      const start=run.text.length;run.text+=value;run.parts.push({node,value,start,end:run.text.length,masked:!!mask});
+    }
+    for(const run of runs){
+      pattern.lastIndex=0;const changes=new Map();let m;
+      while((m=pattern.exec(run.text))){
+        if(!m[0]){pattern.lastIndex++;continue;}
+        const end=m.index+m[0].length;
+        for(const p of run.parts){
+          if(p.end<=m.index)continue;if(p.start>=end)break;if(p.masked)continue;
+          const a=Math.max(0,m.index-p.start),b=Math.min(p.value.length,end-p.start);
+          if(b>a){if(!changes.has(p))changes.set(p,[]);changes.get(p).push([a,b]);}
         }
       }
-    );
-
-    const targets = [];
-    while (walker.nextNode()) targets.push(walker.currentNode);
-
-    for (const node of targets) {
-      const text = node.nodeValue || '';
-      pattern.lastIndex = 0;
-
-      let match;
-      let lastIndex = 0;
-      let changed = false;
-      const frag = document.createDocumentFragment();
-
-      while ((match = pattern.exec(text))) {
-        const matched = match[0];
-        if (!matched) {
-          pattern.lastIndex += 1;
-          continue;
+      for(const [p,spans] of changes){
+        if(!p.node.parentNode||p.node.nodeValue!==p.value)continue;
+        const frag=document.createDocumentFragment();let at=0;
+        for(const [a,b] of spans){
+          if(a>at)frag.append(document.createTextNode(p.value.slice(at,a)));
+          const mask=document.createElement('span');mask.className=MASK_CLASS;
+          mask.dataset.zetaCaptureOriginal=p.value.slice(a,b);mask.textContent=toSquares(p.value.slice(a,b));frag.append(mask);at=b;
         }
-
-        if (match.index > lastIndex) {
-          frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
-        }
-
-        const mask = document.createElement('span');
-        mask.className = MASK_CLASS;
-        mask.dataset.zetaCaptureOriginal = matched;
-        mask.textContent = toSquares(matched);
-        frag.appendChild(mask);
-
-        lastIndex = match.index + matched.length;
-        changed = true;
+        if(at<p.value.length)frag.append(document.createTextNode(p.value.slice(at)));
+        p.node.parentNode.replaceChild(frag,p.node);
       }
-
-      if (!changed) continue;
-
-      if (lastIndex < text.length) {
-        frag.appendChild(document.createTextNode(text.slice(lastIndex)));
-      }
-
-      node.parentNode?.replaceChild(frag, node);
     }
   }
 
-  function getCaptureRoots() {
-    const roots = new Set();
-
-    document
-      .querySelectorAll(':is([data-sentry-component="CapturePreview"], div.absolute.inset-0:has(> header button[aria-label="Save captured image"]), div.absolute.inset-0:has(> header button[aria-label="Share captured image"]))')
-      .forEach(el => roots.add(el));
-
-    const chatLog = document.querySelector('[role="log"][aria-label="Chat messages"]');
-    if (chatLog) roots.add(chatLog);
-    document.querySelectorAll('[data-capture-page]').forEach(page => roots.add(page));
-
-    document
-      .querySelectorAll(':is([data-sentry-component="ChatMessageCaptureSelector"], button[aria-label="Select message to capture"])')
-      .forEach(el => roots.add(el));
-
+  function getCaptureRoots(){
+    const roots=new Set([...document.querySelectorAll(PREVIEW+','+LOG+','+CONTROLS)].filter(visible));
+    if(![...roots].some(el=>el.matches(LOG))){
+      for(const el of document.querySelectorAll('[data-sentry-component="BodyView"],[data-index][data-key^="message-"]'))if(visible(el))roots.add(el);
+    }
     return [...roots];
   }
 
@@ -235,6 +275,8 @@
     if (stopped) return;
     if (applying) return;
 
+    if(!inChatFrame)clearRoom(hostRoom());
+    if(!room)return;
     installStyle();
     const previousNameCount = userNames.size;
     collectUserNames();
@@ -242,6 +284,7 @@
 
     const wasActive = captureActive;
     captureActive = isCaptureActive();
+    broadcast();
     if (!captureActive) {
       restoreMasks();
       dirtyRoots.clear();
@@ -250,11 +293,11 @@
       return;
     }
 
-    if (!userNames.size) return;
+    if (!userNames.size&&!sharedNames.size) {fullScanPending=true;return;}
 
     applying = true;
     try {
-      const roots = fullScanPending || !wasActive ? getCaptureRoots() : [...dirtyRoots];
+      const roots = fullScanPending || !wasActive ? getCaptureRoots() : getCaptureRoots().filter(root=>[...dirtyRoots].some(el=>root.contains(el)||el.contains(root)));
       dirtyRoots.clear();
       fullScanPending = false;
       const pattern = maskPattern();
@@ -279,40 +322,28 @@
     collectUserNames();
     apply();
 
-    const captureSelector = [
-      ':is([data-sentry-component="CaptureModeHeader"], :is([data-testid="capture-mode-header-clear"], [data-testid="capture-mode-header-back"]))',
-      '[data-sentry-component="CaptureModeBottom"]',
-      ':is([data-sentry-component="CapturePreview"], div.absolute.inset-0:has(> header button[aria-label="Save captured image"]), div.absolute.inset-0:has(> header button[aria-label="Share captured image"]))',
-      ':is([data-sentry-component="ChatMessageCaptureSelector"], button[aria-label="Select message to capture"])'
-    ].join(',');
-
-    observer = new MutationObserver(records => {
-      if (captureActive) {
-        const contentSelector = ':is([data-sentry-component="CapturePreview"], div.absolute.inset-0:has(> header button[aria-label="Save captured image"]), div.absolute.inset-0:has(> header button[aria-label="Share captured image"])), :is([data-sentry-component="ChatMessageCaptureSelector"], button[aria-label="Select message to capture"]), [role="log"][aria-label="Chat messages"], [data-capture-page]';
-        for (const record of records) {
-          const target = record.target instanceof Element ? record.target : record.target.parentElement;
-          if (!target || target.closest('.' + MASK_CLASS)) continue;
-          if (target.closest(contentSelector)) scheduleApply(target);
-          else if ([...record.addedNodes, ...record.removedNodes].some(node => node instanceof Element && (node.matches(captureSelector) || node.querySelector(captureSelector)))) scheduleApply();
-        }
-        return;
+    function relevant(el,selector){return el instanceof Element&&(el.matches(selector)||!!el.querySelector(selector));}
+    observer=new MutationObserver(records=>{
+      if(stopped||applying)return;
+      if(!inChatFrame&&clearRoom(hostRoom())){scheduleApply();return;}
+      for(const rec of records){
+        const el=rec.target instanceof Element?rec.target:rec.target.parentElement;
+        if(!el||el.closest('.'+MASK_CLASS))continue;
+        const changed=[...rec.addedNodes,...rec.removedNodes];
+        if(el.closest(captureSelector)||changed.some(n=>relevant(n,captureSelector))){scheduleApply();continue;}
+        if(captureActive&&(el.closest(LOG+','+PREVIEW+',[data-sentry-component="BodyView"],[data-index][data-key]')||changed.some(n=>relevant(n,LOG+','+PREVIEW)))){scheduleApply(el);continue;}
+        if(el.closest(LABEL)||changed.some(n=>relevant(n,USER+','+LABEL))||rec.type==='attributes'&&el.closest(USER))scheduleApply();
       }
-
-      const captureAppeared = records.some(record =>
-        [...record.addedNodes].some(node =>
-          node instanceof Element &&
-          (node.matches(captureSelector) || node.querySelector(captureSelector))
-        )
-      );
-      if (captureAppeared) scheduleApply();
-      else if (records.some(record => [...record.addedNodes].some(node => node instanceof Element && (node.matches('.caption1') || node.querySelector('.items-end > .caption1'))))) collectUserNames();
     });
-    // 캡처가 닫혀 있을 때 일반 채팅 DOM 변화는 깨우지 않는다.
-    observer.observe(document.documentElement, {
-      childList: true,
-      characterData: true,
-      subtree: true
-    });
+    observer.observe(document.documentElement,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['class','hidden','aria-hidden','aria-label','role','data-testid','data-sentry-component','data-key','src']});
+    window.addEventListener('message',bridge,{signal:life.signal});
+    bridgeTimer=setInterval(()=>{
+      if(stopped)return;
+      if(!inChatFrame){if(clearRoom(hostRoom()))scheduleApply();updateFrameStates();}
+      else if(remoteAt&&Date.now()-remoteAt>12000){sharedUpdate([],false);remoteAt=0;}
+      if(room||inChatFrame){if(isCaptureActive()!==captureActive)scheduleApply();broadcast(true);}
+    },2000);
+    broadcast(true);
 
     window.addEventListener('pageshow', () => scheduleApply(), {capture:true,signal:life.signal});
     document.addEventListener('visibilitychange', () => {
@@ -325,18 +356,11 @@
         const target = event.target instanceof Element ? event.target : null;
         if (!target) return;
 
-        const captureUi = target.closest(
-          ':is([data-sentry-component="CaptureModeHeader"], :is([data-testid="capture-mode-header-clear"], [data-testid="capture-mode-header-back"])), ' +
-          '[data-sentry-component="CaptureModeBottom"], ' +
-          ':is([data-sentry-component="CapturePreview"], div.absolute.inset-0:has(> header button[aria-label="Save captured image"]), div.absolute.inset-0:has(> header button[aria-label="Share captured image"])), ' +
-          ':is([data-sentry-component="ChatMessageCaptureSelector"], button[aria-label="Select message to capture"])'
-        );
-
-        // Mask synchronously immediately before saving/sharing the image.
-        // Selection changes are handled once by the scoped DOM observer.
-        if (captureUi && target.closest('button[aria-label="Save captured image"], button[aria-label="Share captured image"]')) {
-          fullScanPending = true;
-          apply();
+        if(target.closest(SAVE)){
+          fullScanPending=true;apply();
+          if(!sortedNames().length)console.warn('[캡처 이름 가리기] 사용자 이름을 찾지 못했습니다. 저장 전 화면을 확인하세요.');
+        }else if(target.closest(captureSelector)||/^(대화 캡처|캡처|Capture|Capture chat)$/i.test(normalizeText(target.closest('button')?.textContent))){
+          scheduleApply();setTimeout(()=>scheduleApply(),250);
         }
       },
       {capture:true,signal:life.signal}
@@ -346,6 +370,7 @@
   if (lifecycle) lifecycle.onStop(() => {
     stopped = true;
     life.abort();
+    clearInterval(bridgeTimer);
     observer?.disconnect();
     restoreMasks();
     dirtyRoots.clear();
