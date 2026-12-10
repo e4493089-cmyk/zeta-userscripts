@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Full Chat Export
 // @namespace    zeta-personal-tools
-// @version      0.3.25
+// @version      0.3.26
 // @description  Zeta 대화 전체 또는 책갈피 사이 구간을 Markdown/TXT로 저장합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -86,6 +86,7 @@
       const port = event.ports[0];
       const data = event.data;
       if (!frame || !port || !data.roomId || data.roomId !== currentRoomId() || typeof data.content !== 'string' ||
+          !remoteJob || remoteJob.frame !== frame || remoteJob.id !== data.jobId || remoteJob.roomId !== data.roomId ||
           typeof data.name !== 'string' || !/\.(txt|md)$/.test(data.name) ||
           !['text/plain;charset=utf-8', 'text/markdown;charset=utf-8'].includes(data.mime)) return;
       try {
@@ -103,33 +104,128 @@
   if (inChatFrame && !/^\/v\d+\/index\.html$/.test(location.pathname)) return;
   if (inChatFrame) {
     if (new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io' || window.parent === window) return;
-    void new Promise(resolve => {
-      const receive = event => {
-        if (event.source !== window.parent || event.origin !== 'https://zeta-ai.io' ||
-            event.data?.type !== contextChannel || !/^[A-Za-z0-9_-]{1,100}$/.test(event.data.roomId || '')) return;
-        clearInterval(timer);
-        clearTimeout(timeout);
-        window.removeEventListener('message', receive);
-        resolve(event.data.roomId);
-      };
-      window.addEventListener('message', receive);
-      const request = () => window.parent.postMessage({ type: contextChannel }, 'https://zeta-ai.io');
-      const timer = setInterval(request, 1000);
-      const timeout = setTimeout(() => {
-        clearInterval(timer);
-        window.removeEventListener('message', receive);
-        resolve('');
-      }, 30000);
-      request();
-    }).then(roomId => { frameRoomId = roomId; });
-  } else if (location.origin === 'https://zeta-ai.io' && window === window.top) {
-    window.addEventListener('message', event => {
-      const frame = [...document.querySelectorAll('iframe')].find(frame => frame.contentWindow === event.source && isVersionedSceneUrl(frame.src));
-      const roomId = location.pathname.match(/\/rooms\/([^/?#]+)/)?.[1];
-      if (frame && roomId && event.origin === 'https://frame.pingpong.ai' && event.data?.type === contextChannel) {
-        event.source.postMessage({ type: contextChannel, roomId }, event.origin);
+  }
+  const uiChannel = 'zfce-parent-ui-v1';
+  const hostOrigin = 'https://zeta-ai.io', frameOrigin = 'https://frame.pingpong.ai';
+  let remoteJob = null, workerJob = null, lastWorkerState = '';
+  const workerStates = new Map();
+  function sceneFrames() {
+    return [...document.querySelectorAll('iframe')].filter(f=>f.contentWindow&&isVersionedSceneUrl(f.src));
+  }
+  function frameVisible(f) {
+    const r=f.getBoundingClientRect();
+    return f.isConnected&&r.width>0&&r.height>0&&!f.closest('[hidden],[inert],[aria-hidden="true"]')&&getComputedStyle(f).visibility!=='hidden';
+  }
+  function sendContext(f) {
+    if(f?.contentWindow)f.contentWindow.postMessage({type:contextChannel,roomId:currentRoomId()},frameOrigin);
+  }
+  function postWorker(kind,extra={}) {
+    window.parent.postMessage({type:uiChannel,kind,roomId:currentRoomId(),...extra},hostOrigin);
+  }
+  function publishWorkerState(force=false) {
+    if(!inChatFrame)return;
+    const ready=!!currentRoomId()&&visibleChatPage();
+    const key=JSON.stringify([currentRoomId(),ready]);
+    if(!force&&key===lastWorkerState)return;
+    lastWorkerState=key;
+    postWorker('state',{ready,position:buttonPosition});
+  }
+  function activeWorker() {
+    const roomId=currentRoomId();
+    return sceneFrames().find(f=>frameVisible(f)&&workerStates.get(f)?.roomId===roomId&&workerStates.get(f)?.ready)||null;
+  }
+  function cancelRemoteJob() {
+    const job=remoteJob;
+    if(!job)return;
+    job.frame.contentWindow?.postMessage({type:uiChannel,kind:'cancel',roomId:job.roomId,jobId:job.id},frameOrigin);
+    clearTimeout(job.timer);remoteJob=null;
+    const panel=document.getElementById(PANEL_ID);if(panel)panel.hidden=true;
+  }
+  function armRemoteJob(job) {
+    clearTimeout(job.timer);
+    job.timer=setTimeout(()=>{
+      if(remoteJob!==job)return;
+      cancelRemoteJob();
+      alert('대화 수집 연결이 끊겼어요. 새로고침한 뒤 다시 시도해 주세요.');
+    },90000);
+  }
+  function startExport(format,range=null) {
+    if(running||remoteJob)return;
+    const frame=activeWorker();
+    if(!frame){
+      if(visibleChatPage())return range?exportBookmarkRange(format,range):exportAll(format);
+      alert('대화 화면 연결을 확인해 주세요.');return;
+    }
+    const roomId=currentRoomId(),id=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+    const job={frame,roomId,id,timer:0};remoteJob=job;
+    const panel=document.getElementById(PANEL_ID);if(panel)panel.hidden=false;
+    updatePanel('준비 중…','대화 화면에 연결하는 중');
+    armRemoteJob(job);
+    frame.contentWindow.postMessage({type:uiChannel,kind:'start',roomId,jobId:id,format,range},frameOrigin);
+  }
+  function validRange(range) {
+    if(range===null)return true;
+    if(!range||typeof range!=='object')return false;
+    return [range.start,range.end].every(p=>p&&typeof p.id==='string'&&p.id.length<=256&&
+      (['chat-start','chat-end'].includes(p.special)||typeof p.messageId==='string'&&/^MESSAGE-\d+-[A-Za-z0-9_-]+$/.test(p.messageId)));
+  }
+  function installWorkerBridge() {
+    window.addEventListener('message',async event=>{
+      const m=event.data;
+      if(event.source!==window.parent||event.origin!==hostOrigin||!m)return;
+      if(m.type===contextChannel){
+        const next=typeof m.roomId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(m.roomId)?m.roomId:'';
+        if(next!==frameRoomId){if(workerJob)cancelled=true;frameRoomId=next;}
+        publishWorkerState(true);return;
+      }
+      if(m.type!==uiChannel||typeof m.jobId!=='string'||m.jobId.length>100)return;
+      if(m.kind==='cancel'){if(workerJob?.id===m.jobId&&workerJob.roomId===m.roomId){workerJob.cancelled=true;cancelled=true;}return;}
+      if(m.roomId!==currentRoomId()||!m.roomId)return;
+      if(m.kind!=='start'||!['text','markdown'].includes(m.format)||!validRange(m.range))return;
+      if(workerJob||running){postWorker('done',{jobId:m.jobId,error:'이미 대화를 수집하고 있어요.'});return;}
+      const job={id:m.jobId,roomId:m.roomId,cancelled:false};workerJob=job;
+      try{
+        updatePanel('준비 중…');
+        if(m.range)await exportBookmarkRange(m.format,m.range);
+        else await exportAll(m.format);
+      }catch(error){postWorker('done',{roomId:job.roomId,jobId:job.id,error:String(error?.message||error).slice(0,500)});}
+      finally{postWorker('done',{roomId:job.roomId,jobId:job.id});workerJob=null;}
+    });
+    window.parent.postMessage({type:contextChannel},hostOrigin);
+  }
+  function installHostBridge(sync) {
+    window.addEventListener('message',event=>{
+      const m=event.data;
+      if(event.origin!==frameOrigin||!m||![contextChannel,uiChannel].includes(m.type))return;
+      const frame=sceneFrames().find(f=>f.contentWindow===event.source);if(!frame)return;
+      if(m.type===contextChannel){sendContext(frame);return;}
+      if(m.roomId!==currentRoomId()||!m.roomId)return;
+      if(m.kind==='state'){
+        workerStates.set(frame,{roomId:m.roomId,ready:m.ready===true});
+        if(!buttonPosition&&m.position&&Number.isFinite(m.position.x)&&Number.isFinite(m.position.y)&&m.position.x>=0&&m.position.x<=1&&m.position.y>=0&&m.position.y<=1){
+          buttonPosition={x:m.position.x,y:m.position.y};
+          try{localStorage.setItem(BUTTON_POSITION_KEY,JSON.stringify(buttonPosition));}catch(_){}
+          const button=document.getElementById(BUTTON_ID);if(button)restoreExportButton(button);
+        }
+        sync();return;
+      }
+      const job=remoteJob;
+      if(!job||job.frame!==frame||job.id!==m.jobId||job.roomId!==m.roomId)return;
+      if(m.kind==='progress'){
+        armRemoteJob(job);updatePanel(String(m.status||'').slice(0,100),String(m.detail||'').slice(0,500));
+      }else if(m.kind==='done'){
+        clearTimeout(job.timer);remoteJob=null;
+        const panel=document.getElementById(PANEL_ID);if(panel)panel.hidden=true;
+        if(m.error)alert(String(m.error).slice(0,500));
       }
     });
+    document.addEventListener('load',event=>{
+      if(event.target instanceof HTMLIFrameElement&&isVersionedSceneUrl(event.target.src)){
+        if(remoteJob?.frame===event.target)cancelRemoteJob();
+        workerStates.delete(event.target);sendContext(event.target);sync();
+      }
+    },true);
+    for(const frame of sceneFrames())sendContext(frame);
   }
 
 
@@ -203,9 +299,12 @@
   function apiMessageNumber(value) { return BigInt(apiMessageId(value).split('-')[1]); }
 
   async function loadApiBookmarks() {
+    const requestedRoom=currentRoomId();
     const found = new Map(), seen = new Set(); let cursor = '';
     do {
+      if(currentRoomId()!==requestedRoom)throw new Error('대화방이 바뀌었어요.');
       const data = await readRoomApi('bookmarks',cursor);
+      if(currentRoomId()!==requestedRoom)throw new Error('대화방이 바뀌었어요.');
       if (!Array.isArray(data.items)) throw new Error('책갈피 API 응답 형식이 바뀌었어요.');
       for (const item of data.items) {
         const bookmark = item.bookmark, message = item.message;
@@ -636,6 +735,7 @@
   }
 
   function updatePanel(status, detail = '') {
+    if(inChatFrame&&workerJob){postWorker('progress',{roomId:workerJob.roomId,jobId:workerJob.id,status,detail});return;}
     const panel = document.getElementById(PANEL_ID);
     if (!panel) return;
     panel.querySelector('.zfce-status').textContent = status;
@@ -660,7 +760,7 @@
         if (event.data?.ok) resolve();
         else reject(new Error(event.data?.error || '파일 저장 창을 열지 못했어요.'));
       };
-      window.parent.postMessage({ type: 'zfce-download-file', roomId: exportScope.roomId, name, content, mime: type },
+      window.parent.postMessage({ type: 'zfce-download-file', roomId: exportScope.roomId, jobId: workerJob?.id, name, content, mime: type },
         'https://zeta-ai.io', [channel.port2]);
     });
   }
@@ -810,10 +910,10 @@
       }
     }
     if (!log) {
-      alert('현재 화면의 대화 목록을 찾지 못했어요. 대화가 보이는 상태에서 다시 눌러 주세요.');
+      if(inChatFrame&&workerJob){updatePanel('저장 실패','대화 목록을 찾지 못했어요.');await wait(2200);}else alert('현재 화면의 대화 목록을 찾지 못했어요. 대화가 보이는 상태에서 다시 눌러 주세요.');
       return;
     }
-    if (running || currentRoomId() !== requestedRoom) return;
+    if (running || workerJob?.cancelled || currentRoomId() !== requestedRoom) return;
 
     running = true;
     cancelled = false;
@@ -1062,12 +1162,15 @@
   async function openRangePicker() {
     const dialog = document.getElementById(RANGE_ID);
     if (!dialog) return;
+    if(running||remoteJob)return;
+    const requestedRoom=currentRoomId(), pickerToken={};dialog.pickerToken=pickerToken;
     dialog.hidden = false;
     dialog.querySelector('.zfce-range-state').textContent = '책갈피를 불러오는 중…';
     dialog.querySelector('.zfce-range-form').hidden = true;
 
     try {
       const bookmarks = await loadBookmarks();
+      if(dialog.hidden||dialog.pickerToken!==pickerToken||currentRoomId()!==requestedRoom)return;
       dialog.bookmarks = bookmarks;
       const bookmarkChoices = bookmarks.map(bookmark => ({ ...bookmark }));
       const startChoices = [
@@ -1093,7 +1196,7 @@
       dialog.querySelector('.zfce-range-state').textContent = '시작과 끝 책갈피를 골라줘.';
       dialog.querySelector('.zfce-range-form').hidden = false;
     } catch (error) {
-      dialog.querySelector('.zfce-range-state').textContent = error?.message || String(error);
+      if(!dialog.hidden&&dialog.pickerToken===pickerToken&&currentRoomId()===requestedRoom)dialog.querySelector('.zfce-range-state').textContent = error?.message || String(error);
     }
   }
 
@@ -1115,29 +1218,8 @@
     return Math.max(min, Math.min(max, value));
   }
 
-  // The scene iframe is underneath the host page's header. Its own z-index
-  // cannot escape the iframe stacking context, so reserve a real safe area.
-  function headerSafeTop() {
-    let bottom = 0;
-    if (inChatFrame) {
-      const css = getComputedStyle(document.documentElement);
-      const px = (key, fallback) => {
-        const raw = css.getPropertyValue(key).trim();
-        const value = /^\d+(?:\.\d+)?px$/.test(raw) ? parseFloat(raw) : fallback;
-        return Math.max(0, Math.min(120, value));
-      };
-      bottom = Math.max(52, px('--header-below-safe-area', 52), px('--top-band-row-height', 52)) +
-        Math.max(px('--safe-area-inset-top', 0), px('--top-band-padding-top', 0));
-    }
-    const selector = '[data-testid="scene-header"],[data-sentry-component="CaptureModeHeader"],header:has([data-testid="chat-header-model"]),header:has([data-testid="chat-header-profile"]),header:has([data-testid^="capture-mode-header-"]),header:has([aria-label="Save captured image"])';
-    for (const el of document.querySelectorAll(selector)) {
-      if (el.closest('[hidden],[inert],[aria-hidden="true"],.opacity-0')) continue;
-      const r = el.getBoundingClientRect();
-      if (r.top > 100 || r.bottom <= 0 || r.height < 16 || r.height > 180 || r.width < window.innerWidth * .5 || getComputedStyle(el).visibility === 'hidden') continue;
-      bottom = Math.max(bottom, r.bottom);
-    }
-    return Math.ceil(bottom) + BUTTON_MARGIN;
-  }
+  // UI now belongs to the host; no iframe header offset is necessary.
+  function headerSafeTop(){return BUTTON_MARGIN;}
 
   function buttonLimits(button) {
     const bottom = Math.max(BUTTON_MARGIN, window.innerHeight - button.offsetHeight - BUTTON_MARGIN);
@@ -1260,6 +1342,7 @@
   }
 
   function installUi() {
+    if(inChatFrame){publishWorkerState();return;}
     if (!document.getElementById(STYLE_ID)) {
       const style = document.createElement('style');
       style.id = STYLE_ID;
@@ -1292,7 +1375,7 @@
         const format = event.target.closest('button[data-format]')?.dataset.format;
         if (!format) return;
         menu.hidden = true;
-        exportAll(format);
+        startExport(format);
       });
       document.body.appendChild(menu);
     }
@@ -1302,7 +1385,7 @@
       panel.id = PANEL_ID;
       panel.hidden = true;
       panel.innerHTML = '<div class="zfce-card"><div class="zfce-status">준비 중…</div><div class="zfce-detail"></div><button type="button">취소</button></div>';
-      panel.querySelector('button').addEventListener('click', () => { cancelled = true; });
+      panel.querySelector('button').addEventListener('click', () => { if(remoteJob)cancelRemoteJob();else cancelled=true; });
       document.body.appendChild(panel);
     }
 
@@ -1324,15 +1407,16 @@
         }
         range.hidden = true;
         if (start.special === 'chat-start' && end.special === 'chat-end') {
-          exportAll(format);
+          startExport(format);
         } else {
-          exportBookmarkRange(format, { start, end });
+          startExport(format, { start, end });
         }
       });
       document.body.appendChild(range);
     }
 
-    const hidden = !visibleChatPage();
+    const hidden = !currentRoomId()||(!activeWorker()&&!visibleChatPage());
+    if(remoteJob&&(remoteJob.roomId!==currentRoomId()||!remoteJob.frame.isConnected))cancelRemoteJob();
     const exportButton = document.getElementById(BUTTON_ID);
     exportButton.hidden = hidden;
     if (!hidden && !exportButton.classList.contains('zfce-dragging') &&
@@ -1357,6 +1441,11 @@
   function patchRouteSync() {
     const sync = () => {
       if (exportScope && !scopeValid(exportScope)) cancelled = true;
+      if(!inChatFrame){
+        if(remoteJob&&remoteJob.roomId!==currentRoomId())cancelRemoteJob();
+        const range=document.getElementById(RANGE_ID);if(range)range.hidden=true;
+        for(const f of sceneFrames())sendContext(f);
+      }
       setTimeout(installUi, 0);
     };
     for (const name of ['pushState', 'replaceState']) {
@@ -1376,6 +1465,7 @@
   }
 
   function start() {
+    if(inChatFrame)installWorkerBridge();else installHostBridge(scheduleUiSync);
     installUi();
     patchRouteSync();
     // 채팅 DOM은 초기 실행과 경로 변경보다 늦게 나타날 수 있다.
@@ -1389,7 +1479,8 @@
       setTimeout(() => {
         pendingUiSync = false;
         installUi();
-        const log = findChatLog();
+        if(!inChatFrame)for(const f of workerStates.keys())if(!f.isConnected)workerStates.delete(f);
+        const log = inChatFrame?findChatLog():(activeWorker()||findChatLog());
         if (log !== observedLog) {
           resizeObserver?.disconnect();
           observedLog = log;
@@ -1399,6 +1490,7 @@
     }
     new MutationObserver(scheduleUiSync).observe(document.body, { childList: true, subtree: true });
     window.addEventListener('resize', scheduleUiSync);
+    window.visualViewport?.addEventListener('resize',scheduleUiSync);
     scheduleUiSync();
   }
 
