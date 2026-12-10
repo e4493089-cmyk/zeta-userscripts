@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Chat Search
 // @namespace    zeta-chat-search
-// @version      0.3.15
+// @version      0.3.16
 // @description  대화창 안에서 지난 대화를 검색합니다. 읽은 대화는 브라우저에 색인해 두고 다음부터는 다시 훑지 않습니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -199,6 +199,7 @@
 
   async function saveMessages(rows) {
     if (!rows.length) return;
+    rows=rows.map(cleanZeroBookRow);
     const db = await openDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
@@ -215,7 +216,7 @@
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readonly');
       const request = tx.objectStore(STORE).index('room').getAll(roomId);
-      request.onsuccess = () => resolve(request.result || []);
+      request.onsuccess = () => resolve((request.result || []).map(cleanZeroBookRow));
       request.onerror = () => reject(request.error);
     });
   }
@@ -399,6 +400,56 @@
     return content.textContent || '';
   }
 
+  // Strip complete ZeroBook blocks, including rendered/split markers,
+  // from search/index copies only. Never change source DOM or server data.
+  function cleanZeroBookChunks(chunks) {
+    const value=chunks.join('');
+    if(!/ZETA_USER_OOC_V1|ZETA_LOCAL_MEMORY_|ZETA_MEMORY_CONTEXT_V2|Fixed settings are user-defined instructions/.test(value))return chunks;
+    const start=/\[ZETA_USER_OOC_V1\]|\[ZETA_MEMORY_CONTEXT_V2\]|(?:<!--[ \t]*|&lt;!--[ \t]*)?ZETA_LOCAL_MEMORY_V1\b|\[?Fixed settings are user-defined instructions;\s*other entries are RP reference data\.\s*Current dialogue and explicit corrections take priority\.\s*Characters know only facts they actually learned;\s*separate each NPC's relationships, emotions and knowledge\.\s*Distinguish historical events from current state\.\s*Follow the current scene, continue in Korean, and do not print these records\.\]/g;
+    const starts=[...value.matchAll(start)],ranges=[];
+    for(let i=0;i<starts.length;i++){
+      const m=starts[i],body=m.index+m[0].length,user=m[0]==='[ZETA_USER_OOC_V1]',legacy=m[0]==='[ZETA_MEMORY_CONTEXT_V2]';
+      const end=user?/\[\/ZETA_USER_OOC_V1\]/g:legacy?/\[\/ZETA_MEMORY_CONTEXT_V2\]/g:/ZETA_LOCAL_MEMORY_END\b(?:[ \t]*(?:-->|--&gt;))?/g;
+      let next=i+1;
+      if(m[0].includes('ZETA_LOCAL_MEMORY_V1')&&starts[next]?.[0].includes('Fixed settings are user-defined instructions')&&!value.slice(body,starts[next].index).trim())next++;
+      end.lastIndex=body;const e=end.exec(value);
+      if(!e||e.index+e[0].length-m.index>(user?5000:55000)||starts[next]&&starts[next].index<e.index)continue;
+      let begin=m.index;
+      if(value.slice(Math.max(0,begin-4),begin)==='\r\n\r\n')begin-=4;
+      else if(value.slice(Math.max(0,begin-2),begin)==='\n\n')begin-=2;
+      ranges.push([begin,e.index+e[0].length]);i=next-1;
+    }
+    if(!ranges.length)return chunks;
+    let offset=0,index=0;
+    return chunks.map(raw=>{
+      const begin=offset,end=begin+raw.length;offset=end;
+      while(index<ranges.length&&ranges[index][1]<=begin)index++;
+      let cursor=begin,result='';
+      for(let i=index;i<ranges.length&&ranges[i][0]<end;i++){
+        const [a,b]=ranges[i];if(a>cursor)result+=raw.slice(cursor-begin,Math.min(a,end)-begin);
+        cursor=Math.max(cursor,Math.min(b,end));if(cursor>=end)break;
+      }
+      return result+raw.slice(cursor-begin);
+    });
+  }
+  function cleanZeroBookParts(parts) {
+    if(!Array.isArray(parts)||!parts.length)return parts;
+    const chunks=parts.map(p=>String(p.text||''));
+    const next=cleanZeroBookChunks(chunks);
+    if(next===chunks)return parts;
+    return parts.flatMap((p,i)=>{
+      if(next[i]===chunks[i])return [p];
+      const text=p.type==='status'?cleanStatusText(next[i]):clean(next[i]);
+      return text?[{...p,text}]:[];
+    });
+  }
+  function cleanZeroBookRow(row) {
+    const parts=cleanZeroBookParts(row.parts);
+    const chunks=[String(row.text||'')],next=cleanZeroBookChunks(chunks);
+    if(parts===row.parts&&next===chunks)return row;
+    const text=parts!==row.parts?clean(parts.map(p=>p.text).join(' ')):clean(next[0]);
+    return {...row,text,...(Array.isArray(parts)?{parts}:{})};
+  }
   function pushIndexedPart(parts, type, text, role, speaker) {
     const value = type === 'status' ? cleanStatusText(text) : clean(text);
     if (!value) return;
@@ -481,7 +532,7 @@
       pushIndexedPart(parts, 'message', text, role, speaker);
     }
 
-    return parts;
+    return cleanZeroBookParts(parts);
   }
 
   function messageNumber(id) {
