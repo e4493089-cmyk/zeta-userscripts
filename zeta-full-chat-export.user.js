@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Full Chat Export
 // @namespace    zeta-personal-tools
-// @version      0.3.26
+// @version      0.3.27
 // @description  Zeta 대화 전체 또는 책갈피 사이 구간을 Markdown/TXT로 저장합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -311,7 +311,7 @@
         if (!bookmark?.id || !bookmark.messageId) throw new Error('책갈피의 메시지 위치가 없어요.');
         found.set(bookmark.id,{id:bookmark.id,messageId:apiMessageId(bookmark.messageId),
           date:bookmark.createdAt ? new Date(bookmark.createdAt).toLocaleDateString('ko-KR') : '',
-          preview:bookmark.title || (message?.contents || []).map(part=>part.text || part.body || '').filter(Boolean).join(' ') || '책갈피'});
+          preview:bookmark.title || cleanBookmarkChunks((message?.contents || []).map(part=>String(part.text || part.body || ''))).filter(Boolean).join(' ') || '책갈피'});
       }
       cursor = data.nextCursor || '';
       if (cursor && seen.has(cursor)) throw new Error('책갈피 목록의 다음 위치가 반복돼 중단했어요.');
@@ -321,19 +321,55 @@
     return [...found.values()];
   }
 
+  // Bookmark API returns raw message text, including ZeroBook's hidden
+  // instructions. Only strip complete internal blocks from exported copies.
+  // Match across text parts of a single message, retaining their boundaries.
+  function cleanBookmarkChunks(chunks) {
+    const value=chunks.join('');
+    if(!/ZETA_USER_OOC_V1|ZETA_LOCAL_MEMORY_|ZETA_MEMORY_CONTEXT_V2/.test(value))return chunks;
+    const starts=[...value.matchAll(/\[ZETA_USER_OOC_V1\]|\[ZETA_MEMORY_CONTEXT_V2\]|(?:<!--[ \t]*|&lt;!--[ \t]*)?ZETA_LOCAL_MEMORY_V1\b/g)],ranges=[];
+    for(let i=0;i<starts.length;i++){
+      const m=starts[i],body=m.index+m[0].length,user=m[0]==='[ZETA_USER_OOC_V1]',legacy=m[0]==='[ZETA_MEMORY_CONTEXT_V2]';
+      const end=user?/\[\/ZETA_USER_OOC_V1\]/g:legacy?/\[\/ZETA_MEMORY_CONTEXT_V2\]/g:/ZETA_LOCAL_MEMORY_END\b(?:[ \t]*(?:-->|--&gt;))?/g;
+      end.lastIndex=body;const e=end.exec(value);
+      if(!e||e.index+e[0].length-m.index>(user?5000:55000)||starts[i+1]&&starts[i+1].index<e.index)continue;
+      let begin=m.index;
+      if(value.slice(Math.max(0,begin-4),begin)==='\r\n\r\n')begin-=4;
+      else if(value.slice(Math.max(0,begin-2),begin)==='\n\n')begin-=2;
+      ranges.push([begin,e.index+e[0].length]);
+    }
+    if(!ranges.length)return chunks;
+    let offset=0,index=0;
+    return chunks.map(raw=>{
+      const begin=offset,end=begin+raw.length;offset=end;
+      while(index<ranges.length&&ranges[index][1]<=begin)index++;
+      let cursor=begin,result='';
+      for(let i=index;i<ranges.length&&ranges[i][0]<end;i++){
+        const [a,b]=ranges[i];
+        if(a>cursor)result+=raw.slice(cursor-begin,Math.min(a,end)-begin);
+        cursor=Math.max(cursor,Math.min(b,end));if(cursor>=end)break;
+      }
+      return result+raw.slice(cursor-begin);
+    });
+  }
   function readApiMessage(message) {
     const id = 'message-' + apiMessageId(message.id);
     if (!Array.isArray(message.contents)) throw new Error('메시지 본문 형식을 확인하지 못했어요.');
     const role = String(message.sender?.type || '').toUpperCase() === 'USER' ? 'user' : 'assistant';
     const parts = [], images = [];
+    const texts=message.contents.filter(content=>String(content.type||'').toUpperCase()==='TEXT');
+    if(texts.some(content=>typeof content.text!=='string'))throw new Error('텍스트 메시지의 본문이 없어요.');
+    const originals=texts.map(content=>content.text), cleaned=cleanBookmarkChunks(originals);
+    let textIndex=0;
     for (const content of message.contents) {
       const type = String(content.type || '').toUpperCase();
       if (type === 'IMAGE' && content.url) {images.push({src:content.url});continue;}
       if (type === 'TEXT') {
-        if (typeof content.text !== 'string') throw new Error('텍스트 메시지의 본문이 없어요.');
+        const index=textIndex++,text=cleaned[index];
+        if(text!==originals[index]&&!text.trim())continue;
         const position = String(content.position).toUpperCase();
         const narrator = ['CENTER','NARRATOR'].includes(position);
-        parts.push({type:narrator?'narration':'dialogue',role:narrator?'narrator':position==='RIGHT'?'user':position==='LEFT'?'assistant':role,speaker:content.speakerName || '',text:content.text});
+        parts.push({type:narrator?'narration':'dialogue',role:narrator?'narrator':position==='RIGHT'?'user':position==='LEFT'?'assistant':role,speaker:content.speakerName || '',text});
       } else if(type === 'TOPIC') {
         parts.push({type:'narration',role:'narrator',text:[content.title,content.body].filter(Boolean).join('\n')});
       } else {
