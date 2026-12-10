@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.50
+// @version      1.1.51
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -11196,7 +11196,7 @@ function dockButton(){
  if(model){
   if(!model.parentElement.matches('header,nav')){dockParent=model.parentElement;if(!dockParent.hasAttribute('data-zts-model-actions'))dockParent.setAttribute('data-zts-model-actions','');}
   if(!dock){dock=document.createElement('span');dock.id='zts-header-control';dock.style.cssText='display:inline-flex!important;flex:0 0 auto!important;align-items:center!important;margin-left:0!important;vertical-align:middle!important;';const sr=dock.attachShadow({mode:'open'});sr.innerHTML='<style>:host{display:inline-flex}button{all:unset;box-sizing:border-box;display:grid;place-items:center;width:30px;height:30px;border:1px solid #dedfe3;border-radius:50%;background:#f7f7f8;color:#53565c;cursor:pointer;font:16px/1 system-ui}button:focus,button:focus-visible{outline:none!important;box-shadow:none!important}button:hover{background:#ececef}svg{display:block;width:16px;height:16px;pointer-events:none}</style><button type="button" aria-label="테마 설정" title="테마 설정">'+studioIcon('settings')+'</button>';sr.querySelector('button').onclick=()=>{if(TOP)openPanel();else for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'open'},o);};}
-  if(dock.previousElementSibling!==model)model.insertAdjacentElement('afterend',dock);
+  if(dock.dataset.zlmBefore!=='true')dock.dataset.zlmBefore='true';const next=model.nextElementSibling,anchor=next?.id==='zlm-button'&&next.dataset.placement==='header'?next:model;if(dock.previousElementSibling!==anchor)anchor.insertAdjacentElement('afterend',dock);
  }else if(dock?.isConnected)dock.remove();
  if(shadow)shadow.getElementById('launcher').hidden=capturing||!inChat()||!!model||frameElements().some(f=>frameDocked.get(f.contentWindow));
  return !!model;
