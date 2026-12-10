@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.22
+// @version      0.2.23
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -108,9 +108,9 @@
   let observer = null, observing=false, wakeUntil=0, wakeTimer=0, rafId=0;
   let fullScanPending = true;
   const dirtyRoots = new Set();
-  const DIAG_VERSION='0.2.22', DIAG_BUTTON='zeta-capture-user-mask-diagnostic-button', DIAG_PANEL='zeta-capture-user-mask-diagnostic-panel', DIAG_MENU='zeta-capture-user-mask-diagnostic-menu';
+  const DIAG_VERSION='0.2.23', DIAG_BUTTON='zeta-capture-user-mask-diagnostic-button', DIAG_PANEL='zeta-capture-user-mask-diagnostic-panel', DIAG_MENU='zeta-capture-user-mask-diagnostic-menu';
   const diagEvents=[], diagFrames=new Map();
-  const diagStages=new Set(['start','room-change','frame-context','frame-state','frame-timeout','bridge-send','capture-open','capture-close','capture-click','save-click','no-room','no-name','no-root','scan','scan-error','restore','diag-open','watch-start','watch-stop','layout-fallback','manual-name','manual-clear']);
+  const diagStages=new Set(['start','room-change','frame-context','frame-state','frame-timeout','bridge-send','capture-open','capture-close','capture-click','save-click','no-room','no-name','no-root','scan','scan-error','restore','diag-open','watch-start','watch-stop','pre-capture-names','layout-fallback','manual-name','manual-clear']);
   const diagKeys=['roomKnown','localCapture','remoteCapture','active','localNames','sharedNames','aliases','userBubbles','labels','logs','previews','controls','saveButtons','roots','masks','frameCount','linkedFrames','bridgeAgeMs','passes','matches','wrapped','rejectedLabels','loaderReady','scanRoots','manualNames','layoutChecked','layoutRight','layoutLeft','layoutAmbiguous','semanticLabels','observerActive'];
   let diagAttemptUntil=0,diagPasses=0,diagMatches=0,diagWrapped=0,diagRejected=0,diagScanRoots=0;
   let diagLayout={checked:0,right:0,left:0,ambiguous:0,semantic:0};
@@ -252,14 +252,15 @@
     const left=(center-lr.left)/lr.width;
     let rightFlow=false,leftFlow=false,row=label.closest(ROW);
     for(let p=label,depth=0;p&&p!==log&&depth<6;depth++,p=p.parentElement){
-      if(p.matches(NONUSER)||p.querySelector(NONUSER)){leftFlow=true;break;}
+      if(p.matches(NONUSER)){leftFlow=true;break;}
       const cs=getComputedStyle(p);
       // A sender label may use right alignment without an explicit user role.
       if(p.matches('.items-end,.self-end,.justify-end,.text-right,.ml-auto')||cs.alignSelf==='flex-end'||cs.alignItems==='flex-end'||cs.justifyContent==='flex-end'||cs.textAlign==='right')rightFlow=true;
-      if(p.matches('.items-start,.self-start,.text-left,.mr-auto')||cs.alignSelf==='flex-start'||cs.textAlign==='left'&&p!==label&&p.matches('.items-start,.self-start'))leftFlow=true;
+      if(p!==label&&(p.matches('.items-start,.self-start,.mr-auto')||cs.alignSelf==='flex-start'))leftFlow=true;
       if(p===row)break;
     }
-    if(leftFlow)return 'left';
+    // A left-aligned inner text block is not proof of an assistant message.
+    if(leftFlow&&!rightFlow&&left<=.40)return 'left';
     // Require a real chat row or a nearby message-body sibling and actual right-side position.
     // Geometry alone is not enough when the label could be a timestamp or an NPC.
     if(!row){
@@ -304,6 +305,8 @@
         if(p.matches('[data-sentry-component="BodyView"],[data-index][data-key],[data-sentry-component="RightTextContent"]'))break;
       }
     }
+    // Explicit user-name labels in a chat log do not require bubble classes or alignment.
+    for(const log of document.querySelectorAll(LOG))for(const label of log.querySelectorAll('[data-testid="user-name"]'))if(!label.closest(NONUSER)&&take(label))diagLayout.semantic++;
     if(!diagLayout.semantic&&!userNames.size&&!manualNames.size&&!sharedNames.size){
       for(const log of document.querySelectorAll(LOG)){
         for(const label of log.querySelectorAll(LABEL)){
@@ -496,6 +499,9 @@
   }
   function wakeCapture(){
     if(stopped)return;
+    // Discover names before capture mode replaces the ordinary chat DOM.
+    // This runs only on an explicit capture action, never during ordinary chat.
+    if(!captureActive&&room){try{collectUserNames();diag('pre-capture-names',{localNames:userNames.size,aliases:sortedNames().length});broadcast();}catch(e){diag('scan-error',{error:diagError(e)});}}
     // Temporary observation only after an explicit capture action, to catch asynchronous UI mounting.
     needNames=true;fullScanPending=true;
     if(!captureActive){wakeUntil=Date.now()+3000;watchCapture();clearTimeout(wakeTimer);wakeTimer=setTimeout(()=>{wakeTimer=0;if(!captureActive)stopWatching();},3050);}
