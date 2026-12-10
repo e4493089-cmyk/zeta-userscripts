@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.21
+// @version      0.2.22
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -81,6 +81,7 @@
     if(inChatFrame){
       if(e.origin!==HOST||e.source!==window.parent)return;
       if(m.kind==='diagnostics-request'){if(m.room===room)try{window.parent.postMessage({type:CHANNEL,kind:'diagnostics-result',room,diagnostics:frameDiagPayload()},HOST);}catch(_){}return;}
+      if(m.kind==='capture-intent'){if(room&&m.room===room)wakeCapture();return;}
       if(m.kind!=='context')return;
       remoteAt=Date.now();const changed=clearRoom(m.room);remoteAt=Date.now();
       sharedUpdate(Array.isArray(m.names)?m.names:[],m.capture===true);
@@ -88,9 +89,14 @@
       if(changed){scheduleApply();broadcast(true);}else if(m.requestState===true)broadcast(true);
       if(m.capture===true&&!captureActive)wakeCapture();
     }else{
-      if(e.origin!==FRAME||!['state','diagnostics-result'].includes(m.kind))return;
+      if(e.origin!==FRAME||!['state','diagnostics-result','capture-intent'].includes(m.kind))return;
       const f=frames().find(el=>el.contentWindow===e.source);if(!f)return;
       if(clearRoom(hostRoom()))scheduleApply();
+      if(m.kind==='capture-intent'){
+        if(!room)return;
+        try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,requestState:true},FRAME);e.source.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
+        wakeCapture();return;
+      }
       if(m.kind==='diagnostics-result'){if(room&&m.room===room){acceptFrameDiag(f,m.diagnostics);const area=document.getElementById(DIAG_PANEL)?.querySelector('textarea');if(area)area.value=report();}return;}
       if(room&&m.room===room){frameStates.set(f,{room,at:Date.now(),names:Array.isArray(m.names)?m.names.filter(validName).slice(0,100):[],capture:m.capture===true});updateFrameStates();diag('frame-state',{linkedFrames:frameStates.size,sharedNames:sharedNames.size,remoteCapture});}
       try{e.source.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture},FRAME);}catch(_){}
@@ -102,7 +108,7 @@
   let observer = null, observing=false, wakeUntil=0, wakeTimer=0, rafId=0;
   let fullScanPending = true;
   const dirtyRoots = new Set();
-  const DIAG_VERSION='0.2.21', DIAG_BUTTON='zeta-capture-user-mask-diagnostic-button', DIAG_PANEL='zeta-capture-user-mask-diagnostic-panel', DIAG_MENU='zeta-capture-user-mask-diagnostic-menu';
+  const DIAG_VERSION='0.2.22', DIAG_BUTTON='zeta-capture-user-mask-diagnostic-button', DIAG_PANEL='zeta-capture-user-mask-diagnostic-panel', DIAG_MENU='zeta-capture-user-mask-diagnostic-menu';
   const diagEvents=[], diagFrames=new Map();
   const diagStages=new Set(['start','room-change','frame-context','frame-state','frame-timeout','bridge-send','capture-open','capture-close','capture-click','save-click','no-room','no-name','no-root','scan','scan-error','restore','diag-open','watch-start','watch-stop','layout-fallback','manual-name','manual-clear']);
   const diagKeys=['roomKnown','localCapture','remoteCapture','active','localNames','sharedNames','aliases','userBubbles','labels','logs','previews','controls','saveButtons','roots','masks','frameCount','linkedFrames','bridgeAgeMs','passes','matches','wrapped','rejectedLabels','loaderReady','scanRoots','manualNames','layoutChecked','layoutRight','layoutLeft','layoutAmbiguous','semanticLabels','observerActive'];
@@ -495,6 +501,11 @@
     if(!captureActive){wakeUntil=Date.now()+3000;watchCapture();clearTimeout(wakeTimer);wakeTimer=setTimeout(()=>{wakeTimer=0;if(!captureActive)stopWatching();},3050);}
     scheduleApply();
   }
+  function signalCaptureIntent(){
+    // One event per capture click. No polling and no relaying the received event again.
+    if(inChatFrame){try{window.parent.postMessage({type:CHANNEL,kind:'capture-intent',room},HOST);}catch(_){}}
+    else if(room)for(const f of frames())try{f.contentWindow.postMessage({type:CHANNEL,kind:'context',room,names:[...new Set([...manualNames,...userNames])].slice(0,100),capture:localCapture,requestState:true},FRAME);f.contentWindow.postMessage({type:CHANNEL,kind:'capture-intent',room},FRAME);}catch(_){}
+  }
   function captureEntry(target){
     const el=target.closest('button,[role="button"],[role="menuitem"],a,[data-testid],[aria-label]');
     if(!el)return false;
@@ -514,7 +525,7 @@
         frameStates.delete(e.target);diagFrames.delete(e.target);updateFrameStates();broadcast(true);
       }
     },{capture:true,signal:life.signal});
-    window.addEventListener('popstate',()=>{if(!inChatFrame&&clearRoom(hostRoom()))broadcast(true);scheduleApply();},{signal:life.signal});
+    window.addEventListener('popstate',()=>{if(!inChatFrame&&clearRoom(hostRoom()))broadcast(true);if(captureActive||observing)scheduleApply();},{signal:life.signal});
     broadcast(true);
     
     window.addEventListener('pageshow',()=>{if(captureActive||localCaptureActive())scheduleApply();},{capture:true,signal:life.signal});
@@ -532,7 +543,7 @@
           fullScanPending=true;needNames=true;try{applyInternal();}catch(e){diag('scan-error',{error:diagError(e)});}
           if(!sortedNames().length)console.warn('[캡처 이름 가리기] 사용자 이름을 찾지 못했습니다. 저장 전 화면을 확인하세요.');
         }else if(captureEntry(target)){
-          diagAttemptUntil=Date.now()+60000;diag('capture-click');wakeCapture();
+          diagAttemptUntil=Date.now()+60000;diag('capture-click');wakeCapture();if(!captureActive)signalCaptureIntent();
           clearTimeout(diagTimer);diagTimer=setTimeout(updateDiagUI,60000);
         }else if(!captureActive){
           const button=target.closest('button');
