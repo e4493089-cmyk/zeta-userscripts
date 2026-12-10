@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Zeta Room Manager (iOS)
 // @namespace    zeta-room-manager-ios
-// @version      0.20.105
+// @version      0.20.106
 // @description  iOS/Stay용. 별명과 플롯명·캐릭터명·제작자명 검색, 화면/네이티브 로드 데이터 기반 수동 전체 수집.
 // @match        https://zeta-ai.io/*
-// @match        https://frame.pingpong.ai/v1/index.html
+// @noframes
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-room-manager-ios.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-room-manager-ios.user.js
 // @run-at       document-idle
@@ -15,7 +15,7 @@
   'use strict';
   if (window.top !== window.self) return;
 
-  const SCRIPT_VERSION = '0.20.105';
+  const SCRIPT_VERSION = '0.20.106';
   window.__zrmRoomManagerVersion = SCRIPT_VERSION;
   window.__zrmRoomManagerIosVersion = SCRIPT_VERSION;
 
