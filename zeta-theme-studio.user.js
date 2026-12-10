@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.55
+// @version      1.1.56
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -9364,6 +9364,51 @@ function start(){
 
     /* The hidden host header must not paint over the scene iframe's toolbar. */
     html.${ACTIVE}.${ACTIVE} main#contents .kt-chat-header-layer:has(> .overflow-hidden > [data-testid="scene-header"]:is([inert],.opacity-0.-translate-y-full)){background:transparent!important;background-color:transparent!important;background-image:none!important;box-shadow:none!important;border-color:transparent!important;}
+
+    /* Scoped auxiliary panels: no layout changes to the overlay or media viewer. */
+    html.${ACTIVE} #portal-container :is(.kt-webtoon-panel,.kt-report-picker,.kt-phone-error) {
+      background:var(--kt-white)!important;color:var(--kt-text)!important;
+    }
+    html.${ACTIVE} #portal-container :is(.kt-webtoon-panel,.kt-report-picker,.kt-phone-error) :is([class*="bg-gray-main"],[class*="bg-gray-sub"]) {
+      background:var(--kt-white)!important;
+    }
+    html.${ACTIVE} #portal-container :is(.kt-webtoon-panel,.kt-report-picker,.kt-phone-error) :is(h2,h3,p,span,[class*="text-white"],[class*="text-gray-200"]) {
+      color:var(--kt-text)!important;-webkit-text-fill-color:currentColor!important;
+    }
+    html.${ACTIVE} #portal-container :is(.kt-webtoon-panel,.kt-report-picker,.kt-phone-error) button {
+      color:var(--kt-text)!important;border-color:var(--kt-line)!important;
+    }
+    html.${ACTIVE} #portal-container :is(.kt-webtoon-panel,.kt-report-picker,.kt-phone-error) button svg {color:currentColor!important;}
+    html.${ACTIVE} #portal-container :is(.kt-webtoon-panel,.kt-phone-error) button.kt-popup-primary {
+      background:var(--kt-yellow)!important;color:var(--kt-text)!important;border-radius:10px!important;
+    }
+    html.${ACTIVE} #portal-container :is(.kt-webtoon-panel,.kt-phone-error) button.kt-popup-primary:disabled {opacity:.45!important;}
+    html.${ACTIVE} #portal-container .kt-report-picker :is(ul,[role="list"]) {min-width:0;}
+    html.${ACTIVE} #portal-container .kt-report-picker :is(ul,[role="list"]) button {
+      background:var(--kt-soft)!important;border:1px solid var(--kt-line)!important;border-radius:10px!important;
+      min-width:0;overflow-wrap:anywhere;text-align:left;
+    }
+    html.${ACTIVE} #portal-container .kt-report-picker :is(ul,[role="list"]) button:hover {background:var(--kt-soft2)!important;}
+    html.${ACTIVE} #portal-container .kt-board-editor :is(input,textarea) {
+      background:var(--kt-soft)!important;color:var(--kt-text)!important;
+      border:1px solid var(--kt-line)!important;border-radius:8px!important;
+      font-size:13px!important;line-height:1.5!important;box-sizing:border-box;min-width:0;max-width:100%;
+      -webkit-text-fill-color:currentColor!important;
+    }
+    html.${ACTIVE} #portal-container .kt-board-editor :is(input,textarea)::placeholder {
+      color:var(--kt-muted)!important;-webkit-text-fill-color:var(--kt-muted)!important;opacity:1;
+    }
+    html.${ACTIVE} #portal-container .kt-board-editor :is(input,textarea):focus-visible {outline:2px solid var(--kt-ai-line)!important;outline-offset:1px;}
+    html.${ACTIVE} #portal-container .kt-board-editor .kt-poll-editor {
+      background:var(--kt-soft)!important;color:var(--kt-text)!important;border:1px solid var(--kt-line)!important;border-radius:10px!important;padding:12px!important;
+    }
+    html.${ACTIVE} #portal-container .kt-board-editor .kt-poll-editor :is(span,p,button) {color:var(--kt-text)!important;}
+    html.${ACTIVE} #portal-container .kt-board-editor .kt-poll-editor input {background:var(--kt-white)!important;}
+    html.${ACTIVE} #portal-container .kt-board-editor button.kt-poll-action {
+      background:var(--kt-soft2)!important;color:var(--kt-text)!important;border:1px solid var(--kt-line)!important;border-radius:8px!important;
+      font-size:12px!important;min-height:32px;padding:6px 10px!important;
+    }
+    html.${ACTIVE} #portal-container .kt-board-editor button.kt-poll-remove {background:transparent!important;color:#b65151!important;border:0!important;}
 `;
 
   // Resolve known routes from the URL before looking at the outgoing screen's DOM.
@@ -10296,7 +10341,38 @@ function start(){
 
 
   // Stable plugin controls reconnect the original styles without a new palette.
+
+  function markAuxiliaryPanels(scope = document) {
+    const panels=[...(scope instanceof Element && scope.matches('[role="dialog"]')?[scope]:[]),...scope.querySelectorAll('[role="dialog"]')];
+    for(const panel of panels){
+      const label=panel.getAttribute('aria-label')||'';
+      const buttons=Array.from(panel.querySelectorAll('button'));
+      const buttonText=b=>normalizeText(b.textContent);
+      const webtoon=label==='웹툰';
+      const report=label==='신고 및 오류제보'&&normalizeText(panel.textContent).includes('신고할 대화를 선택');
+      const phoneError=label==='휴대폰 몰래 보기'&&buttons.some(b=>buttonText(b)==='다시')&&normalizeText(panel.textContent).includes('불러오지 못했어요');
+      panel.classList.toggle('kt-webtoon-panel',webtoon);
+      panel.classList.toggle('kt-report-picker',report);
+      panel.classList.toggle('kt-phone-error',phoneError);
+      const editor=label==='익명 게시판'&&!!panel.querySelector('input[placeholder="제목"]')&&!!panel.querySelector('textarea');
+      panel.classList.toggle('kt-board-editor',editor);
+      panel.querySelectorAll('.kt-poll-editor').forEach(el=>{if(!editor||!el.querySelector('input'))el.classList.remove('kt-poll-editor');});
+      for(const b of buttons){
+        const text=buttonText(b);
+        b.classList.toggle('kt-popup-primary',(webtoon&&text==='웹툰 생성')||(phoneError&&text==='다시'));
+        b.classList.toggle('kt-poll-action',editor&&['투표 추가','선택지 추가'].includes(text));
+        b.classList.toggle('kt-poll-remove',editor&&text==='투표 삭제');
+        if(editor&&text==='투표 삭제'){
+          let box=b.parentElement;
+          while(box&&box!==panel&&!box.querySelector('input'))box=box.parentElement;
+          if(box&&box!==panel&&!box.querySelector('textarea'))box.classList.add('kt-poll-editor');
+        }
+      }
+    }
+  }
+
   function markPluginSurfaces(scope = document) {
+    markAuxiliaryPanels(scope);
     const select = selector => [
       ...(scope instanceof Element && scope.matches(selector) ? [scope] : []),
       ...scope.querySelectorAll(selector)
