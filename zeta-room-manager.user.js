@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Zeta Room Manager (Android/PC)
 // @namespace    zeta-room-manager
-// @version      0.23.103
+// @version      0.23.104
 // @description  Android/PC용. 별명과 플롯명·캐릭터명·제작자명 검색, 화면/네이티브 로드 데이터 기반 수동 전체 수집.
 // @match        https://zeta-ai.io/*
-// @match        https://frame.pingpong.ai/v1/index.html
+// @noframes
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-room-manager.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-room-manager.user.js
 // @run-at       document-idle
@@ -15,7 +15,7 @@
   'use strict';
   if (window.top !== window.self) return;
 
-  const SCRIPT_VERSION = '0.23.103';
+  const SCRIPT_VERSION = '0.23.104';
   window.__zrmRoomManagerVersion = SCRIPT_VERSION;
 
   const STORAGE_KEY = 'zeta-room-manager:v1';
