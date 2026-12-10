@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · iOS 로더
 // @namespace    zeta-theme-studio-ios-loader
-// @version      1.0.2
+// @version      1.0.3
 // @description  iOS Userscripts / Stay 호환용 로더. 기존 Theme Studio와 동시에 사용하지 마세요.
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -17,7 +17,7 @@
 
 (async function () {
   'use strict';
-  if (location.hostname === 'frame.pingpong.ai' && (window === top || !/^\/v[12]\/(?:index\.html)?\/?$/.test(location.pathname))) return;
+  if (location.hostname === 'frame.pingpong.ai' && (window === top || !/^\/v\d+\/(?:index\.html)?\/?$/.test(location.pathname))) return;
   if (location.hostname !== 'frame.pingpong.ai' && window !== top) return;
   if (window.__zetaThemeStudioV1 || document.documentElement.hasAttribute('data-zts-theme-runtime')) return;
   const url = 'https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-theme-studio.user.js';
