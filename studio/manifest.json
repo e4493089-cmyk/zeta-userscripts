@@ -1,67 +1,67 @@
 {
   "schema": 1,
-  "release": "2.0.0-beta.13",
+  "release": "2.0.0-beta.14",
   "modules": [
     {
       "id": "theme",
       "name": "테마 · OOC 클립보드",
       "path": "zeta-theme-studio.user.js",
-      "version": "1.1.49",
-      "sha": "c6803c0260fa5de8f3b5584f6ce399c414804b66",
-      "commit": "ed05993c08d919cd3bab9cd1ad8a4bce0324b157"
+      "version": "1.1.50",
+      "sha": "fad43e66a6849f492f408042e996678d3150df2c",
+      "commit": "315fbf76fa188da8914996bc4ca4b5ebe7dd9ab5"
     },
     {
       "id": "search",
       "name": "대화 검색",
       "path": "zeta-chat-search.user.js",
-      "version": "0.3.14",
-      "sha": "8ce091c2925bf0fbabced7e01d3aae4673c89fa2",
-      "commit": "7a540d3ca471c35c352ad66d5254badd7e2fdf32"
+      "version": "0.3.15",
+      "sha": "24989d8d2fb4a57a34c24b10feafd38a69c5bff8",
+      "commit": "d8b3c066de16cf48c7954037d5ec70339ea47afc"
     },
     {
       "id": "mask",
       "name": "캡처 이름 가리기",
       "path": "zeta-capture-user-mask.user.js",
-      "version": "0.2.14",
-      "sha": "316ac4942193bed641787efa50ed24f676e31eef",
-      "commit": "7aab5ef2c56980aa2cca4892e50c8f87d3e1ae46"
+      "version": "0.2.15",
+      "sha": "2f25508a5ab7d8110d1d68722fe23b0b01f30014",
+      "commit": "e6a0c298f62b37dd14d3db8975413d00942ce722"
     },
     {
       "id": "ooc",
       "name": "캡처 OOC 가리기",
       "path": "zeta-capture-ooc-hide.user.js",
-      "version": "0.1.14",
-      "sha": "ed8de8d8e1ec983b520f7c5aebe2cdc9d38b7aa2",
-      "commit": "1705a91961dd8480df256d1e8f5681f4ccb03d3b"
+      "version": "0.1.15",
+      "sha": "e15d9fa6e453bb8fc326e087b82a9bda91fa3083",
+      "commit": "4d24857e296d77d473bd612f079c4d4c40c00f16"
     },
     {
       "id": "export",
       "name": "전체 대화 내보내기",
       "path": "zeta-full-chat-export.user.js",
-      "version": "0.3.23",
-      "sha": "709a058f3d65c0598dd5a5ff7300d137baefe19a",
-      "commit": "7a540d3ca471c35c352ad66d5254badd7e2fdf32"
+      "version": "0.3.24",
+      "sha": "1351aaafdbf91e55bb359b178df2fd04d6729029",
+      "commit": "b2cba8ae49e0118ab3b30ec3f1687d7a438005d6"
     },
     {
       "id": "fullscreen",
       "name": "전체 화면",
       "path": "zeta-fullscreen.user.js",
-      "version": "0.1.29",
-      "sha": "a73ad05040a0117deef246f88829fc936baa540b",
-      "commit": "a4964686bf0570d5be946470bf2ad2fd504137bd"
+      "version": "0.1.30",
+      "sha": "b8949370fb9718f41d426b1d071aed1c72223767",
+      "commit": "2dc0458e2ffcd8168452b1a0f0d41d166c4f6bf7"
     },
     {
       "id": "rooms",
       "name": "룸매니저",
       "path": "zeta-room-manager.user.js",
-      "version": "0.23.103",
-      "sha": "888286ad5707a93642da2b5debc1f7d8e43966eb",
-      "commit": "b14a11234565954d5582f7ad7b6fe15c7ddac4b2",
+      "version": "0.23.104",
+      "sha": "90868d144cba342e661486cf16b4e7fdfb0d3148",
+      "commit": "66d9b0650a5b7356f2b4cf5aaad9c589efc6c746",
       "ios": {
         "path": "zeta-room-manager-ios.user.js",
-        "version": "0.20.105",
-        "sha": "57da8351f740fa216ce6bf5d7801030ead9743d9",
-        "commit": "e6b65548e51ec65c9a28ca5e24a07d459304be6c"
+        "version": "0.20.106",
+        "sha": "4c73e2641ff695f05bc85aaf4a200c2fe9405daf",
+        "commit": "a552df6d7ba545d629abecdaa8e6d6a4c3a8f484"
       }
     }
   ]
