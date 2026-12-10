@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta KakaoTalk Theme
 // @namespace    zeta-kakaotalk-theme
-// @version      3.50.113
+// @version      3.50.114
 // @description  Zeta 카카오톡 테마 (일기, 엔딩, 선택지, 신고, 수정 UI, 대화 프로필 및 인스타그램풍 제타그램)
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -15,7 +15,7 @@
 (function bootstrap(){
 'use strict';
 const roots=['https://zeta-ai.io','https://www.zeta-ai.io'],frameOrigin='https://frame.pingpong.ai',channel='kt-frame-ready-v1',frame=location.origin===frameOrigin;
-const validPath=p=>/^\/v1\/(?:index\.html)?\/?$/.test(p);
+const validPath=p=>/^\/v[12]\/(?:index\.html)?\/?$/.test(p);
 if(frame?window===top||!validPath(location.pathname):window!==top||!roots.includes(location.origin))return;
 const root=document.documentElement;if(!root){setTimeout(bootstrap,25);return;}
 const marker='data-kt-frame-bootstrap';if(root.hasAttribute(marker))return;root.setAttribute(marker,'');
