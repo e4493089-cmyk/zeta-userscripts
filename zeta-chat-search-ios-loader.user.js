@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         대화 검색 · iOS 로더
 // @namespace    zeta-chat-search-loader-ios
-// @version      1.0.2
+// @version      1.0.3
 // @description  iOS Userscripts용 독립 실행판 (본체 0.3.15 기반). 기존 일반판과 동시에 실행하지 마세요.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -24,6 +24,73 @@
   let frameRoomId = '';
   const contextChannel = 'zcs-room-context';
   let pendingFrameJump = '';
+  const diagRows = [], diagLimit = 160;
+  let frameHandshakeSeen = false;
+  function diag(stage, data = {}) {
+    const row = { at: new Date().toISOString(), side: inChatFrame ? 'iframe' : 'parent', stage };
+    for (const [k,v] of Object.entries(data)) if (typeof v === 'boolean' || typeof v === 'number' || (k === 'error' && /^[A-Za-z]{1,40}$/.test(v))) row[k] = v;
+    diagRows.push(row); if (diagRows.length > diagLimit) diagRows.shift();
+    if (inChatFrame) try { window.parent.postMessage({type: contextChannel + '-diag', row}, 'https://zeta-ai.io'); } catch (_) {}
+    if (row.error) console.warn('[대화 검색 iOS]', stage, row.error);
+  }
+  function errName(e) { return /^[A-Za-z]{1,40}$/.test(e?.name || '') ? e.name : 'Error'; }
+  function showDiagnostics() {
+    document.getElementById('zeta-chat-search-diagnostics')?.remove();
+    const box = document.createElement('div'); box.id = 'zeta-chat-search-diagnostics';
+    box.style.cssText = 'position:fixed;inset:12% 12px auto;max-width:520px;margin:auto;z-index:2147483647;background:#fff;color:#374151;border:1px solid #ddd;border-radius:12px;padding:12px;font:12px/1.5 system-ui;box-shadow:0 8px 32px #0003';
+    const title = document.createElement('div'); title.textContent = '대화 검색 · 오류 로그'; title.style.fontWeight = '700';
+    const pre = document.createElement('textarea'); pre.readOnly = true; pre.style.cssText = 'width:100%;height:40vh;box-sizing:border-box;margin:8px 0;font:11px/1.4 monospace;color:#374151;background:#f6f6f6;border:0;padding:8px';
+    const refresh = () => { pre.value = JSON.stringify({version:'1.0.3',side:inChatFrame?'iframe':'parent',roomKnown:!!currentRoomId(),chatLog:!!chatLog(),iframes:document.querySelectorAll('iframe').length,handshake:inChatFrame?!!frameRoomId:frameHandshakeSeen,storage:'parent-indexeddb',events:diagRows},null,2); };
+    const copy = document.createElement('button'); copy.textContent = '복사'; copy.onclick = async () => { refresh(); try { await navigator.clipboard.writeText(pre.value); copy.textContent='복사됨'; } catch (_) { pre.focus(); pre.select(); try { if(document.execCommand('copy')) copy.textContent='복사됨'; } catch (_) {} } };
+    const close = document.createElement('button'); close.textContent = '닫기'; close.onclick = () => box.remove();
+    const reload = document.createElement('button'); reload.textContent = '새 로그'; reload.onclick = refresh;
+    for (const b of [copy,reload,close]) b.style.cssText='border:0;border-radius:6px;background:#f1f3f5;padding:7px 12px;margin-right:6px;color:#374151';
+    box.append(title,pre,copy,reload,close); document.body.append(box); refresh();
+  }
+  function diagnosticNotice(message) {
+    if (!document.body) { document.addEventListener('DOMContentLoaded',()=>diagnosticNotice(message),{once:true}); return; }
+    let node=document.getElementById('zeta-chat-search-error-notice');
+    if (!node) {
+      node=document.createElement('button'); node.id='zeta-chat-search-error-notice'; node.type='button';
+      node.style.cssText='position:fixed;bottom:calc(86px + env(safe-area-inset-bottom));right:12px;z-index:2147483646;border:1px solid #ddd;background:#fff;color:#374151;border-radius:8px;padding:8px;font:12px system-ui';
+      node.onclick=showDiagnostics; document.body.append(node);
+    }
+    node.textContent=message+' · 오류 로그';
+  }
+  function indexRpc(op, roomId, payload) {
+    if (!inChatFrame || !roomId || roomId !== frameRoomId) return Promise.reject(new Error('색인 방 번호 불일치'));
+    return new Promise((resolve,reject)=>{
+      const channel=new MessageChannel(),port=channel.port1;
+      const finish=(fn,value)=>{clearTimeout(timer);port.close();fn(value);};
+      const timer=setTimeout(()=>{diag('bridge-timeout',{error:'TimeoutError'});finish(reject,new Error('부모 페이지 색인 응답 시간 초과'));},20000);
+      port.onmessage=e=>{const v=e.data;if(v?.ok)finish(resolve,v.value);else {diag('bridge-error',{error:errName(v)});finish(reject,new Error('부모 페이지 색인 실패 · '+errName(v)));}};
+      try { window.parent.postMessage({type:contextChannel+'-index',op,roomId,payload},'https://zeta-ai.io',[channel.port2]); }
+      catch(e){diag('bridge-send',{error:errName(e)});finish(reject,e);}
+    });
+  }
+  function validRow(row, roomId) {
+    return row && row.roomId===roomId && /^message-MESSAGE-\d+-[A-Za-z0-9_-]+$/.test(row.id||'') && row.key===roomId+'|'+row.id &&
+      Number.isSafeInteger(row.num) && row.num>=0 && typeof row.text==='string' && row.text.length<=1000000 &&
+      typeof row.role==='string' && typeof row.speaker==='string' && Array.isArray(row.parts) && row.parts.length<=2000;
+  }
+  async function handleIndexRpc(event,roomId) {
+    const m=event.data,port=event.ports?.[0]; if(!port)return;
+    try {
+      if(m.roomId!==roomId)throw new Error('room mismatch');
+      let value;
+      if(m.op==='save') {
+        if(!Array.isArray(m.payload)||m.payload.length>100||!m.payload.every(r=>validRow(r,roomId)))throw new Error('invalid rows');
+        await saveMessages(m.payload); value=m.payload.length;
+      } else if(m.op==='load') value=await loadRoomMessages(roomId);
+      else if(m.op==='delete-range') {
+        if(!Number.isSafeInteger(m.payload)||m.payload<1)throw new Error('invalid range');
+        value=await deleteIndexedMessageRange(roomId,m.payload);
+      } else throw new Error('invalid operation');
+      port.postMessage({ok:true,value});
+    } catch(e) {diag('parent-index-'+( ['save','load','delete-range'].includes(m.op)?m.op:'invalid'),{error:errName(e)});try{port.postMessage({ok:false,name:errName(e)});}catch(_){}}
+    finally {port.close();}
+  }
+  diag('boot');
   if (inChatFrame && !/^\/v\d+\/index\.html$/.test(location.pathname)) return;
   if (inChatFrame) {
     if (new URLSearchParams(location.hash.slice(1)).get('host') !== 'https://zeta-ai.io' || window.parent === window) return;
@@ -32,6 +99,9 @@
         if (event.source !== window.parent || event.origin !== 'https://zeta-ai.io' ||
             event.data?.type !== contextChannel || !/^[A-Za-z0-9_-]{1,100}$/.test(event.data.roomId || '')) return;
         clearInterval(timer);
+        clearTimeout(warning);
+        document.getElementById('zeta-chat-search-error-notice')?.remove();
+        frameHandshakeSeen=true; diag('handshake-ok');
         window.removeEventListener('message', receive);
         if (event.data.highlight) {
           try { sessionStorage.setItem('zcs-pending-highlight', event.data.highlight); } catch (_) {}
@@ -41,13 +111,26 @@
       window.addEventListener('message', receive);
       const request = () => window.parent.postMessage({ type: contextChannel }, 'https://zeta-ai.io');
       const timer = setInterval(request, 1000);
+      const warning = setTimeout(()=>{diag('handshake-timeout',{error:'TimeoutError'}); diagnosticNotice('대화 검색 연결 실패');},8000);
       request();
     });
   } else if (location.origin === 'https://zeta-ai.io' && window === window.top) {
     window.addEventListener('message', event => {
       const frame = [...document.querySelectorAll('iframe')].find(frame => frame.contentWindow === event.source && isVersionedSceneUrl(frame.src));
       const roomId = location.pathname.match(/\/rooms\/([^/?#]+)/)?.[1];
+      if (frame && roomId && event.origin === 'https://frame.pingpong.ai') {
+        if(event.data?.type===contextChannel+'-index'){void handleIndexRpc(event,roomId);return;}
+        if(event.data?.type===contextChannel+'-diag'){
+          const r=event.data.row;
+          if(r&&typeof r.stage==='string'&&/^[a-z-]{1,50}$/.test(r.stage)){
+            const safe={at:new Date().toISOString(),side:'iframe',stage:r.stage};
+            for(const [k,v] of Object.entries(r))if(/^[A-Za-z]{1,30}$/.test(k)&&(typeof v==='boolean'||typeof v==='number'||k==='error'&&/^[A-Za-z]{1,40}$/.test(v)))safe[k]=v;
+            diagRows.push(safe);if(diagRows.length>diagLimit)diagRows.shift();
+          }return;
+        }
+      }
       if (frame && roomId && event.origin === 'https://frame.pingpong.ai' && event.data?.type === contextChannel) {
+        if(!frameHandshakeSeen){frameHandshakeSeen=true;diag('handshake-parent-ok');}
         if (event.data.exportId && typeof event.data.exportText === 'string' && event.data.roomId === roomId) {
           try {
             saveIndexedText(event.data.exportText, roomId);
@@ -86,7 +169,7 @@
 
   if (window.top !== window.self && !inChatFrame) return;
 
-  const SCRIPT_VERSION = '0.3.15-ios.2';
+  const SCRIPT_VERSION = '0.3.15-ios.3';
   if (window.__zetaChatSearchVersion || document.documentElement?.hasAttribute('data-zcs-ios-active')) return;
   window.__zetaChatSearchVersion = SCRIPT_VERSION;
   document.documentElement?.setAttribute('data-zcs-ios-active','');
@@ -182,6 +265,7 @@
 
   function openDb() {
     if (dbPromise) return dbPromise;
+    diag('db-open');
     dbPromise = new Promise((resolve, reject) => {
       let settled = false;
       let timer;
@@ -198,10 +282,11 @@
           store.createIndex('room', 'roomId', { unique: false });
         }
       };
-      request.onsuccess = () => { if (settled) { request.result.close(); return; } request.result.onversionchange = () => { request.result.close(); dbPromise = null; }; finish(resolve, request.result); };
+      request.onsuccess = () => { if (settled) { request.result.close(); return; } request.result.onversionchange = () => { request.result.close(); dbPromise = null; }; diag('db-open-ok'); finish(resolve, request.result); };
       request.onerror = () => finish(reject, request.error || new Error('Safari 색인 저장소를 열 수 없습니다.'));
     }).catch(error => {
       dbPromise = null;
+      diag('db-open-error',{error:errName(error)});
       throw error;
     });
     return dbPromise;
@@ -209,6 +294,7 @@
 
   async function saveMessages(rows) {
     if (!rows.length) return;
+    if(inChatFrame){for(let i=0;i<rows.length;i+=100)await indexRpc('save',frameRoomId,rows.slice(i,i+100));diag('save-ok',{count:rows.length});return;}
     const db = await openDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
@@ -221,6 +307,7 @@
   }
 
   async function loadRoomMessages(roomId) {
+    if(inChatFrame){const rows=await indexRpc('load',roomId);diag('load-ok',{count:rows.length});return rows;}
     const db = await openDb();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readonly');
@@ -285,6 +372,7 @@
   }
 
   async function deleteIndexedMessageRange(roomId, minNum) {
+    if(inChatFrame){knownKeys.clear();return indexRpc('delete-range',roomId,minNum);}
     const db = await openDb();
     let removed = 0;
 
@@ -336,6 +424,8 @@
   // 예전 색인 행을 제거한다. 가상 스크롤로 DOM에서 잠깐 사라진 것만 보고 지우지는 않는다.
   async function pruneMissingRoomMessages(roomId, seenKeys) {
     if (!roomId || !(seenKeys instanceof Set)) return 0;
+    // iOS virtual scrolling may skip messages; never delete stored rows based solely on this scan.
+    diag('prune-skipped',{count:seenKeys.size}); return 0;
     const stored = await loadRoomMessages(roomId);
     const stale = stored.filter(row => row?.key && !seenKeys.has(row.key));
     if (!stale.length) return 0;
@@ -579,6 +669,8 @@
     try {
       await saveMessages(rowsToSave);
     } catch (error) {
+      diag('capture-save-error',{error:errName(error),count:rowsToSave.length});
+      diagnosticNotice('대화 색인 저장 실패');
       if (scope) throw error;
       return 0;
     }
@@ -619,7 +711,8 @@
   async function deepIndex(onProgress) {
     const log = chatLog();
     const roomId = currentRoomId();
-    if (!log || !roomId || deepLoadRunning) return { added: 0, removed: 0, completed: false };
+    if (!log || !roomId || deepLoadRunning) {diag('scan-unavailable',{log:!!log,room:!!roomId,running:deepLoadRunning});throw new Error(!log?'대화 목록을 찾지 못했습니다. 아이프레임 실행 여부를 확인해 주세요.':'색인 실행 조건을 충족하지 못했습니다.');}
+    diag('scan-start',{height:log.scrollHeight,viewport:log.clientHeight,dom:log.querySelectorAll(MESSAGE_SELECTOR).length});
 
     deepLoadRunning = true;
     deepLoadAborted = false;
@@ -648,7 +741,7 @@
           top: reverse ? -(log.scrollHeight + log.clientHeight) : 0,
           behavior: 'auto'
         });
-        await sleep(320);
+        await sleep(700);
         requireIndexScope(scope);
         added += await captureRendered(seenKeys, indexedKeys, null, scope);
         stable = Math.abs(log.scrollHeight - beforeHeight) > 2 ? 0 : stable + 1;
@@ -662,7 +755,7 @@
         requireIndexScope(scope);
         const beforeTop = log.scrollTop;
         log.scrollBy({ top: Math.max(240, log.clientHeight * 0.6), behavior: 'auto' });
-        await sleep(110);
+        await sleep(250);
         requireIndexScope(scope);
         added += await captureRendered(seenKeys, indexedKeys, null, scope);
         onProgress?.(added, 'down');
@@ -684,7 +777,9 @@
         }
       }
 
-      const completed = !deepLoadAborted && reachedOldest && reachedNewest;
+      const completed = !deepLoadAborted && reachedOldest && reachedNewest && seenKeys.size>0;
+      diag('scan-end',{added,seen:seenKeys.size,oldest:reachedOldest,newest:reachedNewest,completed});
+      if(!seenKeys.size&&!deepLoadAborted)throw new Error('대화 요소는 찾았지만 색인 가능한 메시지가 없습니다. 오류 로그를 확인해 주세요.');
       if (completed) {
         requireIndexScope(scope);
         removed = await pruneMissingRoomMessages(roomId, seenKeys);
@@ -1034,6 +1129,7 @@
         '<div class="zcs-list"></div>' +
         '<div class="zcs-foot">' +
           '<button type="button" class="zcs-more">이 방 전체 색인하기</button>' +
+          '<button type="button" class="zcs-diagnostics" style="border:0;background:transparent;color:inherit;font:inherit;font-size:11px;padding:6px;opacity:.75">오류 로그</button>' +
         '</div>' +
       '</div>';
 
@@ -1044,6 +1140,7 @@
     const statusEl = panel.querySelector('.zcs-status');
     const moreButton = panel.querySelector('.zcs-more');
     const exportButton = panel.querySelector('.zcs-export');
+    panel.querySelector('.zcs-diagnostics').addEventListener('click',showDiagnostics);
     const status = text => { statusEl.textContent = text; };
 
     let rows = [];
@@ -1176,7 +1273,8 @@
         '새로 색인 ' + result.added.toLocaleString() + '개' + cleanupText +
         ' · 전체 ' + rows.length.toLocaleString() + '개');
       } catch(error) {
-        status('색인 중단: ' + (error?.message || String(error)));
+        diag('scan-error',{error:errName(error),log:!!chatLog(),room:!!currentRoomId()});
+        status('색인 중단: ' + (error?.message || String(error)) + ' · 오류 로그 확인');
       } finally {
         moreButton.textContent = '이 방 전체 색인하기';
       }
@@ -1185,6 +1283,7 @@
     status('색인을 읽는 중…');
     try { await reload(); render(); }
     catch (error) {
+      diag('panel-load-error',{error:errName(error)});
       rows = readRenderedMessages(roomId).filter(row => !isRecentlyDeletedKey(row.key));
       render();
       status('저장된 색인을 열 수 없어 현재 화면만 검색합니다. · ' + (error?.message || String(error)));
@@ -1601,6 +1700,29 @@
     renderMenuRow();
     revealPendingJump();
     scheduleCapture(0);
+    diag('dom-start',{log:!!chatLog(),room:!!currentRoomId(),frames:document.querySelectorAll('iframe').length});
+    if(!inChatFrame) setTimeout(()=>{
+      const frames=[...document.querySelectorAll('iframe')].filter(f=>isVersionedSceneUrl(f.src));
+      if(currentRoomId()&&frames.length&&!frameHandshakeSeen&&!chatLog()){
+        diag('frame-not-ready',{count:frames.length,error:'TimeoutError'});
+        diagnosticNotice('대화 검색 아이프레임 연결 확인');
+      }
+    },12000);
+    if(inChatFrame) {
+      // Copy previous frame-local index, if Safari still permits it. Never delete it.
+      void (async()=>{
+        try{
+          const db=await openDb();
+          const rows=await new Promise((resolve,reject)=>{
+            const tx=db.transaction(STORE,'readonly'),q=tx.objectStore(STORE).index('room').getAll(frameRoomId);
+            q.onsuccess=()=>resolve(q.result||[]);q.onerror=()=>reject(q.error);
+          });
+          const existing=new Set((await loadRoomMessages(frameRoomId)).map(r=>r.key));
+          const missing=rows.filter(r=>validRow(r,frameRoomId)&&!existing.has(r.key));
+          await saveMessages(missing);diag('legacy-copy',{count:missing.length});
+        }catch(e){diag('legacy-copy-error',{error:errName(e)});}
+      })();
+    }
   }
 
   if (document.readyState === 'loading') {
