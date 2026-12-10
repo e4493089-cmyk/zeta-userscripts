@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.31
+// @version      0.2.32
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -216,23 +216,39 @@
   const EYE_ON='<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.1 12s3.6-7 9.9-7 9.9 7 9.9 7-3.6 7-9.9 7-9.9-7-9.9-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
   const EYE_OFF='<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M6.7 6.7C3.8 8.8 2 12 2 12s3.6 7 10 7c1.8 0 3.4-.6 4.7-1.5M10 5.2c.6-.1 1.3-.2 2-.2 6.4 0 10 7 10 7s-1 1.9-2.7 3.7"/></svg>';
   function placeNameButton(b){
-    // Stay outside the capture DOM so this control cannot appear in the saved image.
-    // Reserve space for any native right-hand toolbar action (clear/save/share).
+    // Keep the overlay out of the saved image and to the left of the entire
+    // native action group, not just the rightmost share button.
     const headerSelector='[data-sentry-component="CaptureModeHeader"],[data-kt-capture-header],[data-zts-capture-header],header:has([data-testid^="capture-mode-header-"]),header:has('+SAVE+')';
-    const headers=[...document.querySelectorAll(headerSelector)].filter(visible);
     const width=document.documentElement.clientWidth||window.innerWidth;
+    const buttonSize=36,gap=10;
     let top=8,right=10;
-    for(const header of headers){
-      const rect=header.getBoundingClientRect();
-      if(rect.height<24||rect.height>140||rect.bottom<=0||rect.top>100||rect.width<width*.5)continue;
-      top=Math.max(4,Math.round(rect.top+(rect.height-36)/2));
-      const controls=[...header.querySelectorAll('button,[role="button"]')].filter(visible);
-      for(const control of controls){
-        const r=control.getBoundingClientRect();
-        if(r.width>0&&r.right>width-54&&r.left>width*.55&&r.bottom>top&&r.top<top+36)right=Math.max(right,Math.ceil(width-r.left+5));
-      }
-      break;
+    const saveControls=[...document.querySelectorAll(SAVE)].filter(visible);
+    const headers=[...document.querySelectorAll(headerSelector)].filter(visible);
+    const validHeaders=headers.filter(header=>{
+      const r=header.getBoundingClientRect();
+      return r.height>=24&&r.height<=140&&r.bottom>0&&r.top<=100&&r.width>=width*.5;
+    });
+    const header=validHeaders.find(h=>saveControls.some(c=>h.contains(c)))||validHeaders[0];
+    if(header){
+      const r=header.getBoundingClientRect();
+      top=Math.max(4,Math.round(r.top+(r.height-buttonSize)/2));
+    }else if(saveControls.length){
+      const r=saveControls[0].getBoundingClientRect();
+      top=Math.max(4,Math.round(r.top+(r.height-buttonSize)/2));
     }
+    const nativeControls=new Set([...saveControls,...document.querySelectorAll('[data-testid="capture-mode-header-clear"]'),...(header?[...header.querySelectorAll('button,[role="button"]')]:[])]);
+    let foundRight=false;
+    for(const control of nativeControls){
+      if(!visible(control)||ownUI(control))continue;
+      const r=control.getBoundingClientRect();
+      // Include every control in the right half, including the download
+      // action when it is not the outermost button.
+      if(r.width>0&&r.left>=width*.5&&r.right<=width+2&&r.bottom>top&&r.top<top+buttonSize){
+        right=Math.max(right,Math.ceil(width-r.left+gap));foundRight=true;
+      }
+    }
+    // A preview with temporarily unmeasurable buttons still reserves two slots.
+    if(saveControls.length&&!foundRight)right=Math.max(right,96);
     const t=top+'px',r=right+'px';
     if(b.style.top!==t)b.style.setProperty('top',t,'important');
     if(b.style.right!==r)b.style.setProperty('right',r,'important');
