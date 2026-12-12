@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.57
+// @version      1.1.58
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -9160,25 +9160,25 @@ function start(){
       background: transparent !important;
       color: var(--kt-sub) !important;
     }
-    html.${ACTIVE} [data-sentry-component="ChatComposer"] button[aria-label="Insert asterisk"] svg {
+    html.${ACTIVE} :is([data-sentry-component="ChatComposer"],[data-testid="chat-bottom-dock"]) button[aria-label="Insert asterisk"] svg {
       color: var(--kt-sub) !important;
     }
-    html.${ACTIVE} [data-sentry-component="ChatComposer"] [data-testid="chat-send-button"],
-    html.${ACTIVE} [data-sentry-component="ChatComposer"] [data-testid="chat-send-button"] svg {
+    html.${ACTIVE} :is([data-sentry-component="ChatComposer"],[data-testid="chat-bottom-dock"]) [data-testid="chat-send-button"],
+    html.${ACTIVE} :is([data-sentry-component="ChatComposer"],[data-testid="chat-bottom-dock"]) [data-testid="chat-send-button"] svg {
       background-color: var(--kt-yellow) !important;
       color: var(--kt-user-dialogue) !important;
     }
-    html.${ACTIVE} [data-sentry-component="ChatComposer"] [data-testid="chat-send-button"]:hover:not(:disabled) {
+    html.${ACTIVE} :is([data-sentry-component="ChatComposer"],[data-testid="chat-bottom-dock"]) [data-testid="chat-send-button"]:hover:not(:disabled) {
       background-color: var(--kt-yellow-hover) !important;
     }
-    html.${ACTIVE} [data-sentry-component="ChatComposer"] [data-testid="chat-send-button"] svg {
+    html.${ACTIVE} :is([data-sentry-component="ChatComposer"],[data-testid="chat-bottom-dock"]) [data-testid="chat-send-button"] svg {
       background: transparent !important;
     }
-    html.${ACTIVE} [data-sentry-component="ChatComposer"] [data-testid="chat-send-button"]:disabled {
+    html.${ACTIVE} :is([data-sentry-component="ChatComposer"],[data-testid="chat-bottom-dock"]) [data-testid="chat-send-button"]:disabled {
       background: var(--kt-soft2) !important;
       color: var(--kt-muted) !important;
     }
-    html.${ACTIVE} [data-sentry-component="ChatComposer"] [data-testid="chat-send-button"]:disabled svg {
+    html.${ACTIVE} :is([data-sentry-component="ChatComposer"],[data-testid="chat-bottom-dock"]) [data-testid="chat-send-button"]:disabled svg {
       color: var(--kt-muted) !important;
     }
 
@@ -11158,9 +11158,15 @@ function css(){
  emit('[data-testid="intro-preview-scroll"] .message-context-menu-trigger.self-start','background:var(--kt-white,#fff)!important;color:var(--kt-ai-dialogue,#202124)!important;');
  emit('[data-testid="intro-preview-scroll"] .message-context-menu-trigger.self-start .chat','color:var(--kt-ai-dialogue,#202124)!important;');
  emit('[data-testid="intro-preview-scroll"] .message-context-menu-trigger.bg-gray-main','background:transparent!important;color:var(--kt-ai-action,#67747D)!important;');
- emit('[data-testid="intro-preview-scroll"] :is(em,.caption1)','color:var(--kt-ai-action,#67747D)!important;');
+ emit('[data-testid="intro-preview-scroll"] em','color:var(--kt-ai-action,#67747D)!important;');
+ emit('[data-testid="intro-preview-scroll"] .caption1','color:var(--kt-ai-name,#52606B)!important;');
  emit('[data-testid="intro-preview-scroll"]','background:var(--kt-chat,#B2C7D9)!important;color:var(--kt-chat-text,#26343c)!important;border-radius:12px;');
  emit('[role="dialog"][aria-label="에피소드 전체 보기"] button[aria-label="Close intro selection"]','color:var(--kt-text,#191919)!important;');
+ // Intro navigation uses stable labels/test IDs in the current scene frame.
+ emit('[data-testid="chat-intro-skip"], button[aria-label="Previous intro"], button[aria-label="Next intro"]','color:var(--kt-chat-text,#26343c)!important;background:transparent!important;');
+ emit('[data-testid="chat-intro-skip"] :is(span,svg), button[aria-label="Previous intro"] svg, button[aria-label="Next intro"] svg','color:inherit!important;');
+ emit('button[aria-label="Previous intro"]:disabled, button[aria-label="Next intro"]:disabled','opacity:.4!important;');
+
 
  const prop=(key,name,unit='')=>custom(key)?`${name}:${c[key]}${unit}!important;`:'';
  const variables={userBg:'yellow',bgColor:'chat',surfaceColor:'white',uiText:'text',userText:'user-dialogue',charText:'ai-dialogue',actionColor:'ai-action',nameColor:'ai-name'};
@@ -11189,7 +11195,7 @@ function css(){
  emit(`${chat} ${AV}`,avSize+avShape+(custom('avatarBorder')||custom('avatarColor')?`border:${c.avatarBorder}px solid ${c.avatarColor}!important;box-sizing:border-box!important;`:'')+(custom('avatarShow')?`display:${c.avatarShow?'inline-flex':'none'}!important;`:''));
  if(avShape)emit(`${chat} ${AV_IMG}`,`border-radius:${c.avatarRadius}%!important;object-fit:cover!important;object-position:center!important;`);
  if(avSize)emit(`${chat} ${AV} img`,'display:block!important;width:100%!important;height:100%!important;min-width:0!important;max-width:100%!important;max-height:100%!important;aspect-ratio:1!important;');
- const narration=':is([data-sentry-component="NarratorBubble"],:is([role="log"],[data-capture-page]) .message-context-menu-trigger.bg-gray-main)';
+ const narration=':is([data-sentry-component="NarratorBubble"],:is([role="log"],[data-capture-page],[data-testid="intro-preview-scroll"]) .message-context-menu-trigger.bg-gray-main)';
  const nSize=prop('fontSize','font-size','px');
  const nColor=custom('narratorColor')?`color:${c.narratorColor}!important;-webkit-text-fill-color:currentColor!important;`:prop('actionColor','color');
  const nFont=custom('narratorFont')?`font-family:${family(c.narratorFont)}!important;`:custom('actionFont')?`font-family:${family(c.actionFont)}!important;`:custom('dialogFont')?`font-family:${family(c.dialogFont)}!important;`:'';
