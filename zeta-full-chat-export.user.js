@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Full Chat Export
 // @namespace    zeta-personal-tools
-// @version      0.3.27
+// @version      0.3.28
 // @description  Zeta 대화 전체 또는 책갈피 사이 구간을 Markdown/TXT로 저장합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -249,12 +249,13 @@
     const query = new URLSearchParams({limit:'50'});
     if (cursor) query.set('cursor',cursor);
     const controller = new AbortController();
-    const timeout = setTimeout(()=>controller.abort(),20000);
+    let timeout;
+    const deadline = new Promise((_,reject)=>{timeout=setTimeout(()=>{reject(new Error('제타 API 조회 시간 초과 (20초)'));controller.abort();},20000);});
     try {
       const request = findSceneRequest(roomId);
-      const response = await request({path:'/v1/rooms/'+roomId+'/'+resource+'?'+query,method:'GET',headers:{Accept:'application/json'}},{signal:controller.signal,redirect:'error'});
+      const response = await Promise.race([request({path:'/v1/rooms/'+roomId+'/'+resource+'?'+query,method:'GET',headers:{Accept:'application/json'}},{signal:controller.signal,redirect:'error'}),deadline]);
       if (!response.ok) throw new Error('제타 '+resource+' API 응답 오류 ('+response.status+').');
-      return await response.json();
+      return await Promise.race([response.json(),deadline]);
     } finally { clearTimeout(timeout); }
   }
 
@@ -411,6 +412,64 @@
   }
 
 
+
+  // Full export uses the same authenticated read API as bookmark ranges.
+  async function collectApiAll(request=readRoomApi, progress=updatePanel, isCancelled=()=>cancelled, delay=wait) {
+    const found=new Map(), seen=new Set();
+    let cursor="", firstSignature=null;
+    const started=Date.now();
+    const check=()=>{if(isCancelled())throw new DOMException("Cancelled","AbortError");};
+    const signature=rows=>JSON.stringify(rows.map(m=>[apiMessageId(m.id),m.candidateId||m.selectedCandidateId||"",m.contents]));
+    const elapsed=()=>Math.floor((Date.now()-started)/1000)+"초 경과";
+    async function readPage(position,page) {
+      for(let attempt=0;;attempt++){
+        check();
+        try{
+          const data=await request("messages",position);
+          check();
+          if(!Array.isArray(data?.messages))throw new Error("메시지 API 응답 형식이 바뀌었어요.");
+          return data;
+        }catch(e){
+          check();
+          const msg=String(e?.message||e);
+          const permanent=/응답 형식|API 연결을 찾지 못|응답 오류 \((?:400|401|403|404)\)/.test(msg);
+          if(permanent||attempt>=2)throw e;
+          progress("대화 API 재시도 중…",page+"페이지 · "+found.size+"개 수집 · "+(attempt+1)+"/2회 · "+elapsed());
+          await delay(1000*2**attempt);
+        }
+      }
+    }
+    try{
+      for(let page=1;page<=10000;page++){
+        const data=await readPage(cursor,page);
+        const rows=data.messages;
+        if(page===1)firstSignature=signature(rows);
+        for(const m of rows){const key=apiMessageId(m.id);const item=readApiMessage(m);if(!found.has(key))found.set(key,item);}
+        progress("전체 대화를 API로 가져오는 중…",page+"페이지 · "+found.size+"개 메시지 수집 · "+elapsed());
+        const next=data.nextCursor||"";
+        if(!next){
+          check();
+          if(page>1){
+            progress("최신 대화 재확인 중…",found.size+"개 수집 · "+elapsed());
+            const head=await readPage("",page+1);
+            if(signature(head.messages)!==firstSignature)throw new Error("수집 중 최신 대화가 변경됐어요. 대화를 멈추고 다시 시도해 주세요.");
+          }
+          check();
+          if(!found.size)throw new Error("내보낼 대화가 없어요.");
+          return sortApiExportItems([...found.values()]);
+        }
+        if(typeof next!=="string"||next.length>2048||next===cursor||seen.has(next)||!rows.length)throw new Error("메시지 페이지 위치가 반복되거나 비어 있어 중단했어요.");
+        seen.add(next);cursor=next;
+      }
+      throw new Error("수집 한도 초과");
+    }catch(e){
+      if(e?.name!=="AbortError"&&found.size)e.partialItems=sortApiExportItems([...found.values()]);
+      throw e;
+    }
+  }
+  function sortApiExportItems(items){
+    return items.map(item=>({item,num:apiMessageNumber(item.id)})).sort((a,b)=>a.num>b.num?-1:a.num<b.num?1:0).map(x=>x.item);
+  }
 
   function currentRoomId() {
     if (inChatFrame) return frameRoomId;
@@ -789,7 +848,7 @@
       const timer = setTimeout(() => {
         channel.port1.close();
         reject(new Error('제타 페이지에 저장 창을 연결하지 못했어요. 스크립트 업데이트 후 페이지 전체를 새로고침해 주세요.'));
-      }, 5000);
+      }, 30000);
       channel.port1.onmessage = event => {
         clearTimeout(timer);
         channel.port1.close();
@@ -934,7 +993,57 @@
     }
   }
 
-  async function exportAll(format = 'markdown', range = null) {
+  async function saveAllItems(format,items,fileScope="전체대화"){
+    requireExportScope();
+    const meta={title:exportScope.title,url:exportScope.url,exportedAt:new Date().toLocaleString("ko-KR"),count:items.length};
+    const stamp=new Date().toISOString().replace(/[:.]/g,"-");
+    const partial=fileScope==="부분대화";
+    const prefix=partial?(format==="text"?"[부분 저장: 전체 대화가 아닙니다. 일부 메시지가 누락될 수 있습니다.]\n\n":"<!-- 부분 저장: 전체 대화가 아닙니다. 일부 메시지가 누락될 수 있습니다. -->\n\n"):"";
+    updatePanel("파일 생성 중…",items.length+"개 메시지");
+    if(format==="text")await download(safeFileName(meta.title)+"-"+fileScope+"-"+stamp+".txt",prefix+buildText(meta,items),"text/plain;charset=utf-8");
+    else await download(safeFileName(meta.title)+"-"+fileScope+"-"+stamp+".md",prefix+buildMarkdown(meta,items));
+    updatePanel("파일 준비 완료",items.length+"개 메시지 · 저장 버튼을 눌러 주세요.");
+  }
+
+  async function exportAll(format = 'markdown') {
+    if(running||workerJob?.cancelled)return;
+    const requestedRoom=currentRoomId(), panel=document.getElementById(PANEL_ID);
+    if(!requestedRoom)return;
+    running=true;cancelled=false;if(panel)panel.hidden=false;
+    let apiError=null,apiPartial=[];
+    try{
+      beginExportScope();
+      updatePanel("전체 대화 API 수집 준비 중…");
+      const items=await collectApiAll(readRoomApi,updatePanel,()=>cancelled||!scopeValid(exportScope));
+      requireExportScope();
+      try{await saveAllItems(format,items);}catch(e){if(e?.name!=="AbortError")throw Object.assign(e,{downloadFailed:true});throw e;}
+      await wait(1200);return;
+    }catch(e){
+      if(cancelled||currentRoomId()!==requestedRoom||e?.name==="AbortError")return;
+      if(e.downloadFailed){updatePanel("저장 실패",e.message);if(inChatFrame&&workerJob)postWorker("done",{roomId:requestedRoom,jobId:workerJob.id,error:e.message});else alert(e.message);return;}
+      apiError=e;apiPartial=e.partialItems||[];
+      updatePanel("API 수집 실패 · 화면 수집으로 전환",String(e.message||e).slice(0,200));
+      await wait(600);
+      if(cancelled||currentRoomId()!==requestedRoom)return;
+    }finally{
+      exportScope=null;running=false;cancelled=false;if(panel)panel.hidden=true;
+    }
+    if(!apiError||currentRoomId()!==requestedRoom||workerJob?.cancelled)return;
+    try{await exportAllDom(format,null,true);}
+    catch(e){
+      if(e?.name==="AbortError"||currentRoomId()!==requestedRoom||workerJob?.cancelled)return;
+      const domPartial=e.partialItems||[],partial=domPartial.length>apiPartial.length?domPartial:apiPartial;
+      const reason=String(e.message||e);
+      if(partial.length&&confirm(reason+"\n\n수집한 "+partial.length+"개 메시지만 부분 파일로 저장할까요? 전체 대화는 아닙니다.")){
+        running=true;cancelled=false;
+        try{beginExportScope();await saveAllItems(format,partial,"부분대화");await wait(1200);}
+        catch(err){if(err?.name!=="AbortError")alert(String(err.message||err));}
+        finally{exportScope=null;running=false;cancelled=false;if(panel)panel.hidden=true;}
+      }else if(!partial.length){alert(reason);}
+    }
+  }
+
+  async function exportAllDom(format = 'markdown', range = null, propagate = false) {
     if (running) return;
     const requestedRoom = currentRoomId();
     let log = findChatLog();
@@ -946,6 +1055,7 @@
       }
     }
     if (!log) {
+      if(propagate)throw new Error('대화 목록을 찾지 못했어요.');
       if(inChatFrame&&workerJob){updatePanel('저장 실패','대화 목록을 찾지 못했어요.');await wait(2200);}else alert('현재 화면의 대화 목록을 찾지 못했어요. 대화가 보이는 상태에서 다시 눌러 주세요.');
       return;
     }
@@ -1071,6 +1181,7 @@
       let stableAtBottom = 0;
       let stalledAwayFromLatest = 0;
       let lastCaptureProgressAt = Date.now();
+      const traversed=new Set();
       chronologicalOrder = capture(messages, chronologicalOrder);
       updatePanel('처음부터 순서대로 확인 중…', `${messages.size}개 수집`);
 
@@ -1093,9 +1204,15 @@
           ? Math.abs(log.scrollTop) < 3
           : log.scrollTop + log.clientHeight >= log.scrollHeight - 3;
         const latestVisible = !!latestAnchorId && isMessageMounted(latestAnchorId);
-        if (grew) lastCaptureProgressAt = Date.now();
-        if (Date.now() - lastCaptureProgressAt > 45000) {
-          throw new Error('45초 동안 추가 대화를 읽지 못해 중단했어요. 최신 대화 기준점을 확인하지 못했으므로 파일을 저장하지 않았어요.');
+        // Revisiting already collected messages also counts as verification progress.
+        let visited=false;
+        for(const body of log.querySelectorAll(MESSAGE_SELECTOR)){
+          const id=body.id||body.dataset.key;
+          if(id&&!traversed.has(id)){traversed.add(id);visited=true;}
+        }
+        if(grew||visited)lastCaptureProgressAt=Date.now();
+        if(Date.now()-lastCaptureProgressAt>120000&&!(atBottom&&latestVisible&&!moved&&!grew)){
+          throw new Error("120초 동안 확인 진행이 멈췄어요. 최신 대화 기준점을 확인하지 못했습니다.");
         }
 
         /*
@@ -1183,6 +1300,7 @@
       if (error?.name !== 'AbortError') {
         console.error('[Zeta Full Chat Export]', error);
         updatePanel('저장 실패', error?.message || String(error));
+        if(propagate){error.partialItems=Array.from(messages.values()).sort((a,b)=>messageNumber(b.id)-messageNumber(a.id));throw error;}
         await wait(2200);
       }
       if (panel) panel.hidden = true;
