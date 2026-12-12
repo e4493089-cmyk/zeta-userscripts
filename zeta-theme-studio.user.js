@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.56
+// @version      1.1.57
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -9363,6 +9363,59 @@ function start(){
     }
 
     /* The hidden host header must not paint over the scene iframe's toolbar. */
+
+    /* 2026-12-12: WebviewChatRoom now ships a 768px desktop container.
+       Limit only the chat room shell, not the site, modals or capture output. */
+    html.${ACTIVE} main#contents > [data-chat-room],
+    html.${ACTIVE} main#contents [data-sentry-component="WebviewChatRoom"][data-chat-room] {
+      width: 100% !important;
+      max-width: 480px !important;
+      margin-inline: auto !important;
+      min-width: 0 !important;
+    }
+    /* New scene dock: the gradient is nested one level below the dock,
+       and ChatComposer is no longer present in the scene DOM. */
+    html.${ACTIVE}.${ACTIVE} [data-testid="chat-bottom-dock"] :is(.bg-linear-to-b,.bg-gradient-to-b):has([data-testid="composer-input-box"]) {
+      background: transparent !important;
+      background-image: none !important;
+      box-shadow: none !important;
+    }
+    html.${ACTIVE} [data-testid="chat-bottom-dock"] [data-testid="composer-input-box"] {
+      background: var(--kt-soft) !important;
+      color: var(--kt-text) !important;
+      border: 1px solid var(--kt-line) !important;
+      box-shadow: none !important;
+      border-radius: 24px !important;
+      min-width: 0 !important;
+    }
+    html.${ACTIVE} [data-testid="chat-bottom-dock"] [data-testid="composer-input-box"] textarea[name="message"] {
+      background: transparent !important;
+      color: var(--kt-text) !important;
+      -webkit-text-fill-color: var(--kt-text) !important;
+      caret-color: var(--kt-text) !important;
+    }
+    html.${ACTIVE} [data-testid="chat-bottom-dock"] [data-testid="composer-input-box"] textarea[name="message"]::placeholder {
+      color: var(--kt-muted) !important;
+      -webkit-text-fill-color: var(--kt-muted) !important;
+      opacity: 1 !important;
+    }
+    html.${ACTIVE} [data-testid="chat-bottom-dock"] [data-testid="composer-input-box"] [data-testid="chat-send-button"] {
+      background: var(--kt-yellow) !important;
+      color: var(--kt-user-dialogue) !important;
+      box-shadow: none !important;
+    }
+    html.${ACTIVE} [data-testid="chat-bottom-dock"] [data-testid="composer-input-box"] [data-testid="chat-send-button"] svg {
+      color: inherit !important;
+      background: transparent !important;
+    }
+    html.${ACTIVE} [data-testid="chat-bottom-dock"] [data-testid="composer-input-box"] [data-testid="chat-send-button"]:hover:not(:disabled) {
+      background: var(--kt-yellow-hover) !important;
+    }
+    html.${ACTIVE} [data-testid="chat-bottom-dock"] [data-testid="composer-input-box"] [data-testid="chat-send-button"]:disabled {
+      background: var(--kt-soft2) !important;
+      color: var(--kt-muted) !important;
+    }
+
     html.${ACTIVE}.${ACTIVE} main#contents .kt-chat-header-layer:has(> .overflow-hidden > [data-testid="scene-header"]:is([inert],.opacity-0.-translate-y-full)){background:transparent!important;background-color:transparent!important;background-image:none!important;box-shadow:none!important;border-color:transparent!important;}
 
     /* Scoped auxiliary panels: no layout changes to the overlay or media viewer. */
