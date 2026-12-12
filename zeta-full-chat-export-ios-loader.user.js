@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         대화 전체 저장 · iOS 로더
 // @namespace    zeta-full-chat-export-loader-ios
-// @version      1.0.3
+// @version      1.0.4
 // @description  페이지 실행 환경을 유지하는 의존성 로더. 본체 버전 0.3.27 기존 일반판과 동시에 실행하지 마세요.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
 // @run-at       document-start
 // @inject-into  page
 // @grant        none
-// @require      https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/c31dfed1171aab3b73fad6957e59321e1a6ad19e/zeta-full-chat-export.user.js
+// @require      https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/457c3a86a3dbaf29e1420c2d29db78c7b995c0b3/zeta-full-chat-export.user.js
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-full-chat-export-ios-loader.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-full-chat-export-ios-loader.user.js
 // ==/UserScript==
