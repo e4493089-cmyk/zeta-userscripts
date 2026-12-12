@@ -2,7 +2,7 @@
 // @name         대화 전체 저장 · iOS 로더
 // @namespace    zeta-full-chat-export-loader-ios
 // @version      1.0.4
-// @description  페이지 실행 환경을 유지하는 의존성 로더. 본체 버전 0.3.27 기존 일반판과 동시에 실행하지 마세요.
+// @description  페이지 실행 환경을 유지하는 의존성 로더. 본체 버전 0.3.28 기존 일반판과 동시에 실행하지 마세요.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
 // @run-at       document-start
