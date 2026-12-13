@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Room Manager (Android/PC)
 // @namespace    zeta-room-manager
-// @version      0.23.104
+// @version      0.23.105
 // @description  Android/PC용. 별명과 플롯명·캐릭터명·제작자명 검색, 화면/네이티브 로드 데이터 기반 수동 전체 수집.
 // @match        https://zeta-ai.io/*
 // @noframes
@@ -51,6 +51,8 @@
   let dataIndex = {};
   let dataPlotMeta = {};
   let dataLoaded = false;
+  let collectionCompletion = {room:0,plot:0};
+  let storageWriteError = '', storageReadError = '';
   const pendingIndex = {};
   const pendingPlotMeta = {};
 
@@ -221,6 +223,8 @@
     const loaded = loadStoredData();
     dataIndex = loaded.index;
     dataPlotMeta = loaded.plotMeta;
+    collectionCompletion = loaded.collectionCompletion;
+    if (loaded.migratedCompletion) stateDirty = true;
 
     const hadPendingEntries = Object.keys(pendingIndex).length > 0;
     for (const [key, entry] of Object.entries(pendingIndex)) {
@@ -249,12 +253,55 @@
     // 한 번만 도는 정리 작업도 여기서 돈다. 시작할 때 돌리면 큰 덩어리를 읽게 된다.
     cleanupLegacyState();
     cleanupOldApiFlags();
-    if (hadPendingEntries || heldMeta.length) saveState();
+    if (hadPendingEntries || heldMeta.length || loaded.migratedCompletion && (collectionCompletion.room || collectionCompletion.plot)) saveState();
   }
 
+  // Completion and index share a single atomic storage record.
+  function normalizeCollectionCompletion(value) {
+    const stamp=v=>Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<=Date.now()+86400000?Number(v):0;
+    return {room:stamp(value?.room),plot:stamp(value?.plot)};
+  }
+  function readLegacyCompletion(index) {
+    const entries=Object.values(index||{});
+    const read=(type,key)=>{
+      if(!entries.some(e=>e?.type===type&&e.id))return 0;
+      try{return localStorage.getItem(key)||0;}catch(_){return 0;}
+    };
+    return normalizeCollectionCompletion({room:read('room',ROOM_COLLECTION_STAMP_KEY),plot:read('plot',PLOT_COLLECTION_STAMP_KEY)});
+  }
+  function collectionIsComplete(type) {
+    ensureDataLoaded();
+    return !!collectionCompletion[type];
+  }
+  function storageErrorMessage(error) {
+    return error?.name==='QuotaExceededError'||error?.name==='NS_ERROR_DOM_QUOTA_REACHED'
+      ? '브라우저 저장 공간 부족 · Room Manager 백업 후 공간을 확인해 주세요.'
+      : '브라우저 저장 실패 · 백업 후 저장 권한 또는 브라우저 설정을 확인해 주세요.';
+  }
+  function finishCollectionSave(type) {
+    ensureDataLoaded();
+    const previous=collectionCompletion;
+    collectionCompletion={...previous,[type]:Date.now()};
+    stateDirty=true;
+    if(!saveStateNow(true)){
+      collectionCompletion=previous;stateDirty=true;return false;
+    }
+    try{localStorage.setItem(type==='room'?ROOM_COLLECTION_STAMP_KEY:PLOT_COLLECTION_STAMP_KEY,String(collectionCompletion[type]));}catch(_){}
+    return true;
+  }
+  function collectionSearchNotice(type,emptyMessage) {
+    ensureDataLoaded();
+    if(storageReadError||storageWriteError)return storageReadError||storageWriteError;
+    if(collectionIsComplete(type))return '';
+    const count=type==='room'?roomCollectionCount():plotCollectionCount();
+    if(count)return '저장된 '+(type==='room'?'대화방':'플롯')+' '+count.toLocaleString()+'개에서 검색했어요. 전체 범위 확인이 필요할 때만 갱신하세요.';
+    return emptyMessage;
+  }
   function loadStoredData() {
     try {
       const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||(parsed.index!=null&&(typeof parsed.index!=='object'||Array.isArray(parsed.index))))throw new Error('invalid index');
+      storageReadError='';
       const loaded = {
         version: STATE_VERSION,
         index: parsed.index && typeof parsed.index === 'object' ? parsed.index : {},
@@ -291,9 +338,12 @@
         } catch (_) {}
       }
 
+      loaded.migratedCompletion=!hasOwn(parsed,'collectionCompletion');
+      loaded.collectionCompletion=loaded.migratedCompletion?readLegacyCompletion(loaded.index):normalizeCollectionCompletion(parsed.collectionCompletion);
       return loaded;
     } catch (_) {
-      return { version: STATE_VERSION, aliases: {}, index: {}, plotMeta: {} };
+      storageReadError='저장된 Room Manager 데이터를 읽지 못했어요. 기존 데이터를 덮어쓰지 않았습니다.';
+      return {version:STATE_VERSION,aliases:{},index:{},plotMeta:{},collectionCompletion:{room:0,plot:0}};
     }
   }
 
@@ -320,10 +370,11 @@
     if (force !== true) { stateDirty = true; searchRevision++; }
     clearTimeout(saveTimer);
     saveTimer = null;
-    saveAliasesNow();
-    if (!stateDirty) return;
-    // Explicit collection accumulates changes in memory and commits once on exit.
-    if ((collectionRunning() || convertRunning) && force !== true) return;
+    const aliasesSaved=saveAliasesNow();
+    if(storageReadError)return false;
+    if(!stateDirty)return aliasesSaved&&!storageWriteError;
+    // Explicit checkpoints bypass the ordinary rendering debounce.
+    if((collectionRunning()||convertRunning)&&force!==true)return false;
     if (force !== true && listScrollWait()) {
       clearTimeout(saveTimer);
       saveTimer = setTimeout(saveStateNow, listScrollWait());
@@ -333,18 +384,22 @@
     saveTimer = null;
     // 아직 안 읽은 덩어리는 건드리지 않는다. 저장본이 그대로 남아 있어야 한다.
     if (!dataLoaded) {
-      stateDirty = hasPendingCollectedData();
-      return;
+      stateDirty=hasPendingCollectedData();
+      return !stateDirty&&aliasesSaved;
     }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         version: STATE_VERSION,
         aliases: state.aliases,
         index: indexWithAliases(dataIndex),
-        plotMeta: dataPlotMeta
+        plotMeta:dataPlotMeta,collectionCompletion
       }));
-      stateDirty = false;
-    } catch (_) {}
+      stateDirty=false;storageWriteError='';
+      return true;
+    }catch(error){
+      stateDirty=true;storageWriteError=storageErrorMessage(error);
+      console.warn('[Room Manager]',storageWriteError);return false;
+    }
   }
 
   // 인덱스가 커지면 JSON.stringify 비용이 커진다.
@@ -387,6 +442,8 @@
   function resetCollectedIndex() {
     state.index = {};
     state.plotMeta = {};
+    collectionCompletion={room:0,plot:0};
+    storageReadError='';storageWriteError='';
     plotLookup = null;
     plotLookupDirty = true;
     localStorage.removeItem('zeta-room-manager:last-full-index-at:v3');
@@ -431,6 +488,8 @@
     state.aliases = {};
     state.index = {};
     state.plotMeta = {};
+    collectionCompletion={room:0,plot:0};
+    storageReadError='';storageWriteError='';
     plotLookup = null;
     plotLookupDirty = true;
 
@@ -1300,10 +1359,7 @@
     if (roomCollectionProgress.running) {
       return '대화방 전체 수집 중 · 현재 ' + roomCollectionProgress.count + '개 저장됨';
     }
-    if (!Number(localStorage.getItem(ROOM_COLLECTION_STAMP_KEY) || 0)) {
-      return '전체 대화방 검색은 먼저 Room Manager의 ‘전체 수집’을 한 번 실행해 주세요.';
-    }
-    return '';
+    return collectionSearchNotice('room','저장된 대화방이 없어요. Room Manager의 ‘전체 수집’을 한 번 실행해 주세요.');
   }
 
   function noteElement(text) {
@@ -2006,7 +2062,7 @@
   }
 
   // title: 팝업 제목, okCount/failCount: 수집 완료·실패 개수, failures: 실패 목록 전체.
-  function showCollectionResult({ title, okLabel, okCount, failCount, failures, failuresLabel, action, collected }) {
+  function showCollectionResult({ title, okLabel, okCount, failCount, failures, failuresLabel, action, collected, note }) {
     ensureCollectionResultStyle();
     document.getElementById(COLLECTION_RESULT_ID)?.remove();
 
@@ -2042,6 +2098,7 @@
     statValues[0].textContent = okCount + '개';
     statValues[1].textContent = failCount + '개';
     card.appendChild(stats);
+    if(note){const detail=document.createElement('div');detail.className='zrm-native-note';detail.textContent=note;card.appendChild(detail);}
 
     const resultBody = document.createElement('div');
     resultBody.className = 'zrm-result-body';
@@ -2202,7 +2259,7 @@
     const picked = roomApiCollectionTargets(force, roomKeys);
     const targets = picked.targets;
 
-    if (!localStorage.getItem(PLOT_COLLECTION_STAMP_KEY)) {
+    if (!collectionIsComplete('plot')) {
       return {
         locked: false, waitingForPlotCollection: true, lockCreated: false,
         targets: targets.length, attempted: 0, done: 0, failed: 0,
@@ -2380,7 +2437,7 @@
         if (!mobileList || round % 4 === 0 || count !== checkpointCount) renderCollectionTools();
 
         if (count - checkpointCount >= 20 || Date.now() - checkpointAt >= 2000) {
-          saveStateNow();
+          saveStateNow(true);
           checkpointAt = Date.now();
           checkpointCount = count;
         }
@@ -2428,10 +2485,7 @@
       }
 
       harvestRoomDocument(document);
-      saveStateNow();
-      if (!collectionAborted && listCompleted) {
-        localStorage.setItem(ROOM_COLLECTION_STAMP_KEY, String(Date.now()));
-      }
+      saveStateNow(true);
       setScrollTop(host, originalTop);
 
       const seenRoomKeys = forceReconcileSeenRoomKeys
@@ -2456,6 +2510,7 @@
           }
         : await collectRoomMetaViaApi(force, force ? seenRoomKeys : null);
 
+      const roomSaved=!collectionAborted&&listCompleted?finishCollectionSave('room'):saveStateNow(true);
       const profiles = {
         targets: apiProfiles.targets,
         attempted: apiProfiles.attempted,
@@ -2474,14 +2529,15 @@
       roomCollectionProgress = { running: false, count: total };
       renderCollectionTools();
 
-      const resultTitle = collectionAborted
+      const resultTitle = !roomSaved ? '대화방 수집 · 브라우저 저장 실패' : collectionAborted
         ? (force ? '다시 전체 수집 중지됨' : '대화방 수집 중지됨')
         : (!listCompleted
             ? (force ? '다시 전체 수집 일부 완료' : '대화방 목록 끝 확인 실패')
             : (force ? '다시 전체 수집 완료' : '대화방 전체 수집 완료'));
       showCollectionResult({
         title: resultTitle,
-        okLabel: '수집 완료',
+        note:roomSaved?'':(storageReadError||storageWriteError||'저장 실패 · 백업을 권장합니다.'),
+        okLabel:roomSaved?'수집 완료':'메모리 수집',
         okCount: total,
         failCount: profiles.failed,
         failures: profiles.failures,
@@ -2763,7 +2819,7 @@
         renderCollectionTools();
 
         if (count - checkpointCount >= 20 || Date.now() - checkpointAt >= 2000) {
-          saveStateNow();
+          saveStateNow(true);
           checkpointAt = Date.now();
           checkpointCount = count;
         }
@@ -2808,15 +2864,14 @@
       }
 
       if (!collectionAborted) collectRenderedPlots(seenPlotKeys);
-      saveStateNow();
       let removedPlots = 0;
       if (!collectionAborted && listCompleted) {
-        localStorage.setItem(PLOT_COLLECTION_STAMP_KEY, String(Date.now()));
         // 목록 끝까지 실제로 확인한 경우에만 누적 플롯 인덱스를 현재 목록과 맞춘다.
         // 중지/목록 끝 확인 실패 때는 기존 플롯 데이터를 지우지 않는다.
         removedPlots = reconcileStoredPlots(seenPlotKeys);
       }
 
+      const plotSaved=!collectionAborted&&listCompleted?finishCollectionSave('plot'):saveStateNow(true);
       // 사용자가 보던 위치로 돌아간다.
       setScrollTop(host, originalTop);
 
@@ -2824,12 +2879,12 @@
       plotCollectionProgress = { running: false, count: total };
       renderCollectionTools();
       showCollectionResult({
-        title: (collectionAborted ? '전체 수집 중지됨' : (listCompleted ? '전체 수집 완료' : '목록 끝 확인 실패')),
-        okLabel: '수집 완료',
+        title:!plotSaved?'플롯 수집 · 브라우저 저장 실패':(collectionAborted?'전체 수집 중지됨':(listCompleted?'전체 수집 완료':'목록 끝 확인 실패')),
+        okLabel:plotSaved?'수집 완료':'메모리 수집',
         okCount: total,
         failCount: 0,
         failures: [],
-        note: removedPlots ? '삭제된 플롯 데이터 정리 ' + removedPlots.toLocaleString() + '개' : ''
+        note:!plotSaved?(storageReadError||storageWriteError||'저장 실패 · 백업을 권장합니다.'):removedPlots?'삭제된 플롯 데이터 정리 '+removedPlots.toLocaleString()+'개':''
       });
       return true;
     })().finally(() => {
@@ -2856,7 +2911,7 @@
         version: STATE_VERSION,
         aliases: state.aliases,
         index: indexWithAliases(state.index),
-        plotMeta: state.plotMeta
+        plotMeta:state.plotMeta,collectionCompletion
       }
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -2902,7 +2957,7 @@
       for (const name of ['characterNames','creatorNames']) if (v[name]!=null && !Array.isArray(v[name])) fail();
       return {...v};
     });
-    return {aliases,index,plotMeta};
+    return {aliases,index,plotMeta,collectionCompletion:normalizeCollectionCompletion(incoming.collectionCompletion)};
   }
   function mergeRoomManagerBackup(incoming) {
     ensureDataLoaded();
@@ -2915,6 +2970,7 @@
       if(alias && !hasOwn(aliases,key)) aliases[key]=alias;
     }
     state.aliases=aliases;dataIndex=index;dataPlotMeta=plotMeta;
+    collectionCompletion={room:Math.max(collectionCompletion.room,incoming.collectionCompletion.room),plot:Math.max(collectionCompletion.plot,incoming.collectionCompletion.plot)};
     plotLookup=null;plotLookupDirty=true;searchRevision++;
   }
 
@@ -2930,9 +2986,8 @@
       try {
         const incoming = parseRoomManagerBackup(JSON.parse(await file.text()));
         if (!requireCollectionIdle()) return;
-        mergeRoomManagerBackup(incoming);
-        saveStateNow();
-        if (Object.values(incoming.index).some(entry => entry.type === 'plot')) localStorage.setItem(PLOT_COLLECTION_STAMP_KEY, String(Date.now()));
+        mergeRoomManagerBackup(incoming);stateDirty=true;
+        if(!saveStateNow(true))throw new Error(storageReadError||storageWriteError||'브라우저 저장 실패');
         scheduleRefresh();
         alert('불러오기 완료 · 저장된 플롯 ' + plotCollectionCount() + '개');
       } catch (error) {
@@ -2949,10 +3004,7 @@
     if (plotCollectionProgress.running) {
       return '전체 수집 중 · 현재 ' + plotCollectionProgress.count + '개 저장됨';
     }
-    if (!Number(localStorage.getItem(PLOT_COLLECTION_STAMP_KEY) || 0)) {
-      return '캐릭터명·제작자명 전체 검색은 먼저 Room Manager의 ‘전체 수집’을 한 번 실행해 주세요.';
-    }
-    return '';
+    return collectionSearchNotice('plot','저장된 플롯이 없어요. Room Manager의 ‘전체 수집’을 한 번 실행해 주세요.');
   }
 
   // 다른 유저스크립트가 띄운 떠 있는 버튼(진단 런처 등)을 제타 헤더의
@@ -5249,6 +5301,7 @@
     window.addEventListener('beforeunload', () => saveStateNow(true));
 
     document.addEventListener('visibilitychange', () => {
+      if(document.visibilityState==='hidden')saveStateNow(true);
       if (collectionRunning() && document.visibilityState === 'visible') void holdScreenAwake();
     });
 
