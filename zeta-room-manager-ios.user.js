@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Room Manager (iOS)
 // @namespace    zeta-room-manager-ios
-// @version      0.20.107
+// @version      0.20.108
 // @description  iOS/Stay용. 별명과 플롯명·캐릭터명·제작자명 검색, 화면/네이티브 로드 데이터 기반 수동 전체 수집.
 // @match        https://zeta-ai.io/*
 // @noframes
@@ -134,9 +134,10 @@
         lastSavedAliases = json;
       }
       return true;
-    } catch (_) { return false; }
+    } catch (_) { return indexMode==='IndexedDB'; }
   }
   function setAlias(key, value) {
+    if(indexMode==='read-only'||indexConflict||indexResetting)return false;
     const had = hasOwn(state.aliases, key), before = state.aliases[key];
     const alias = normalizeText(value);
     state.aliases[key] = alias;
@@ -145,7 +146,10 @@
       else delete state.aliases[key];
       return false;
     }
-    if (!had || before !== alias) searchRevision++;
+    if (!had || before !== alias) {
+      searchRevision++;
+      if(indexMode==='IndexedDB'){stateDirty=true;saveStateNow(true);}
+    }
     return true;
   }
   function indexWithAliases(index) {
@@ -280,12 +284,12 @@
       ? '브라우저 저장 공간 부족 · Room Manager 백업 후 공간을 확인해 주세요.'
       : '브라우저 저장 실패 · 백업 후 저장 권한 또는 브라우저 설정을 확인해 주세요.';
   }
-  function finishCollectionSave(type) {
+  async function finishCollectionSave(type) {
     ensureDataLoaded();
     const previous=collectionCompletion;
     collectionCompletion={...previous,[type]:Date.now()};
     stateDirty=true;
-    if(!saveStateNow(true)){
+    if(!await saveIndexDurably()){
       collectionCompletion=previous;stateDirty=true;return false;
     }
     try{localStorage.setItem(type==='room'?ROOM_COLLECTION_STAMP_KEY:PLOT_COLLECTION_STAMP_KEY,String(collectionCompletion[type]));}catch(_){}
@@ -294,6 +298,7 @@
   function collectionSearchNotice(type,emptyMessage) {
     ensureDataLoaded();
     if(storageReadError||storageWriteError)return storageReadError||storageWriteError;
+    if(indexInitNote&&indexRecovered)return indexInitNote;
     if(collectionIsComplete(type))return '';
     const count=type==='room'?roomCollectionCount():plotCollectionCount();
     if(count)return '저장된 '+(type==='room'?'대화방':'플롯')+' '+count.toLocaleString()+'개에서 검색했어요. 전체 범위 확인이 필요할 때만 갱신하세요.';
@@ -372,9 +377,10 @@
     if (force !== true) { stateDirty = true; searchRevision++; }
     clearTimeout(saveTimer);
     saveTimer = null;
+    if(indexMode==='read-only'||indexResetting||storageReadError)return false;
     const aliasesSaved=saveAliasesNow();
-    if(storageReadError)return false;
     if(!stateDirty)return aliasesSaved&&!storageWriteError;
+    if(indexConflict)return false;
     // Explicit checkpoints bypass the ordinary rendering debounce.
     if((collectionRunning()||convertRunning)&&force!==true)return false;
     if (force !== true && listScrollWait()) {
@@ -389,6 +395,7 @@
       stateDirty=hasPendingCollectedData();
       return !stateDirty&&aliasesSaved;
     }
+    if(indexMode==='IndexedDB')return queueIndexSave();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         version: STATE_VERSION,
@@ -411,6 +418,211 @@
     stateDirty = true;
     if (collectionRunning() || convertRunning || saveTimer) return;
     saveTimer = setTimeout(saveStateNow, 400);
+  }
+
+
+  // IndexedDB is authoritative; the pre-migration localStorage index is retained.
+  const INDEX_DB='zeta-room-manager-index-v1', INDEX_STORE='snapshots';
+  const INDEX_MARKER='zeta-room-manager:idb-authoritative:v1';
+  let indexDb=null,indexMode='localStorage',indexBaseline=null,indexEpoch=0,indexRevision=0;
+  let indexSavedAt=0,indexRecovered=false,indexInitNote='',indexPending=null,indexPump=null,indexSyncing=false,indexResetting=false,indexChannel=null;
+  let indexConflict=false;
+  const cloneIndex=value=>JSON.parse(JSON.stringify(value));
+  const sameIndexValue=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const objectIndex=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+  function validIndexSnapshot(r){
+    return objectIndex(r)&&Number.isSafeInteger(r.rev)&&r.rev>=1&&Number.isSafeInteger(r.epoch)&&r.epoch>=0&&
+      objectIndex(r.data)&&['aliases','index','plotMeta','collectionCompletion'].every(k=>objectIndex(r.data[k]));
+  }
+  function indexSnapshot(){
+    return cloneIndex({version:STATE_VERSION,aliases:state.aliases,index:indexWithAliases(dataIndex),plotMeta:dataPlotMeta,collectionCompletion});
+  }
+  function mergeIndexSnapshots(base,local,remote){
+    const result={version:STATE_VERSION};
+    for(const field of ['aliases','index','plotMeta','collectionCompletion']){
+      const b=base[field]||{},l=local[field]||{},r=remote[field]||{},out={...r};
+      for(const key of new Set([...Object.keys(b),...Object.keys(l)])){
+        if(sameIndexValue(b[key],l[key]))continue;
+        if(!sameIndexValue(b[key],r[key])&&!sameIndexValue(l[key],r[key])){
+          if(field==='collectionCompletion'&&Number(l[key])>0&&Number(r[key])>0){out[key]=Math.max(l[key],r[key]);continue;}
+          throw Object.assign(new Error('다른 탭에서 같은 기록을 수정했어요. 백업 후 다른 탭을 닫고 다시 접속해 주세요.'),{zrmConflict:true});
+        }
+        if(Object.prototype.hasOwnProperty.call(l,key))Object.defineProperty(out,key,{value:l[key],enumerable:true,writable:true,configurable:true});
+        else delete out[key];
+      }
+      result[field]=out;
+    }
+    return result;
+  }
+  function openIndexDb(){
+    return new Promise((resolve,reject)=>{
+      let done=false,req;
+      const finish=(error,db)=>{if(done){db?.close();return;}done=true;clearTimeout(timer);error?reject(error):resolve(db);};
+      const timer=setTimeout(()=>finish(new Error('IndexedDB 연결 시간 초과')),4500);
+      try{
+        req=window.indexedDB.open(INDEX_DB,1);
+        req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(INDEX_STORE))req.result.createObjectStore(INDEX_STORE);};
+        req.onsuccess=()=>finish(null,req.result);
+        req.onerror=()=>finish(req.error||new Error('IndexedDB 연결 실패'));
+        req.onblocked=()=>finish(new Error('다른 탭의 저장소 연결이 열려 있어요.'));
+      }catch(e){finish(e);}
+    });
+  }
+  // All writes read and update the same store within a single readwrite transaction.
+  function indexTransaction(mode,handler){
+    return new Promise((resolve,reject)=>{
+      let tx,result,error,timer;
+      try{
+        tx=indexDb.transaction(INDEX_STORE,mode);
+        const store=tx.objectStore(INDEX_STORE);
+        tx.oncomplete=()=>{clearTimeout(timer);resolve(result);};
+        tx.onabort=()=>{clearTimeout(timer);reject(error||tx.error||new Error('IndexedDB 저장 중단'));};
+        tx.onerror=()=>{error=error||tx.error;};
+        timer=setTimeout(()=>{error=new Error('IndexedDB 처리 시간 초과');try{tx.abort();}catch(_){reject(error);}},10000);
+        const a=store.get('current'),b=store.get('previous');let count=0;
+        const ready=()=>{if(++count!==2)return;try{result=handler(store,a.result,b.result);}catch(e){error=e;try{tx.abort();}catch(_){clearTimeout(timer);reject(e);}}};
+        a.onsuccess=ready;b.onsuccess=ready;
+      }catch(e){clearTimeout(timer);reject(e);}
+    });
+  }
+  function recordFromLegacy(){
+    const old=loadStoredData();
+    if(storageReadError)throw new Error(storageReadError);
+    return cloneIndex({version:STATE_VERSION,aliases:state.aliases,index:old.index,plotMeta:old.plotMeta,collectionCompletion:old.collectionCompletion});
+  }
+  function rememberIndexRecord(record,adopt){
+    indexRevision=record.rev;indexEpoch=record.epoch;indexSavedAt=record.savedAt||0;
+    if(!adopt)return;
+    const d=cloneIndex(record.data);
+    indexBaseline=cloneIndex(d);
+    state.aliases=d.aliases;dataIndex=d.index;dataPlotMeta=d.plotMeta;
+    collectionCompletion=normalizeCollectionCompletion(d.collectionCompletion);
+    dataLoaded=true;storageReadError='';storageWriteError='';
+    plotLookup=null;plotLookupDirty=true;searchRevision++;
+    // Keep the small legacy alias cache useful if IDB is temporarily inaccessible.
+    try{const raw=JSON.stringify({version:STATE_VERSION,aliases:state.aliases});localStorage.setItem(ALIAS_KEY,raw);lastSavedAliases=raw;}catch(_){}
+  }
+  async function initIndexStorage(){
+    let hadPrimary=false;
+    try{hadPrimary=!!localStorage.getItem(INDEX_MARKER);}catch(_){}
+    try{
+      indexDb=await openIndexDb();
+      indexDb.onversionchange=()=>{indexDb.close();storageWriteError='저장소 버전이 바뀌었어요. 새로고침해 주세요.';};
+      const loaded=await indexTransaction('readwrite',(store,current,previous)=>{
+        if(validIndexSnapshot(current))return {record:current};
+        if(validIndexSnapshot(previous)){
+          const restored={...previous,rev:previous.rev+1,savedAt:Date.now()};
+          store.put(restored,'current');return {record:restored,recovered:true};
+        }
+        if(current!==undefined||previous!==undefined)throw new Error('저장된 IndexedDB 인덱스가 손상됐어요.');
+        const data=recordFromLegacy();
+        const record={rev:1,epoch:0,savedAt:Date.now(),data};
+        store.put(record,'current');return {record,migrated:true};
+      });
+      indexMode='IndexedDB';indexRecovered=!!loaded.recovered;
+      rememberIndexRecord(loaded.record,true);
+      if(hadPrimary&&loaded.migrated)indexInitNote='IndexedDB 원본을 찾지 못해 남아 있는 이전 저장본을 사용했어요. 최신 기록이 아닐 수 있습니다.';
+      if(indexRecovered)indexInitNote='손상된 현재 저장본 대신 직전 저장본을 복원했어요.';
+      try{localStorage.setItem(INDEX_MARKER,String(indexRevision));}catch(_){}
+      try{if(typeof BroadcastChannel==='function'){indexChannel=new BroadcastChannel(INDEX_DB);indexChannel.onmessage=()=>void syncIndexStorage();}}catch(_){}
+      window.addEventListener('storage',e=>{if(e.key===INDEX_MARKER)void syncIndexStorage();});
+    }catch(e){
+      indexDb?.close();indexDb=null;
+      indexMode=hadPrimary?'read-only':'localStorage';
+      indexInitNote=hadPrimary?'IndexedDB에 연결하지 못했어요. 이전 저장본만 표시하며 덮어쓰지 않습니다. 새로고침하거나 백업을 확인해 주세요.':'IndexedDB 연결 실패 · 기존 localStorage 방식으로 저장합니다.';
+      if(hadPrimary)storageWriteError=indexInitNote;
+      console.warn('[Room Manager]',indexInitNote,e?.message);
+    }
+  }
+  function queueIndexSave(){
+    if(indexMode!=='IndexedDB'||indexResetting)return false;
+    if(indexConflict){stateDirty=true;return false;}
+    indexPending=indexSnapshot();stateDirty=false;
+    if(!indexPump){
+      indexPump=(async()=>{
+        while(indexPending){
+          const local=indexPending;indexPending=null;
+          const base=indexBaseline,epoch=indexEpoch;
+          try{
+            const committed=await indexTransaction('readwrite',(store,current)=>{
+              if(!validIndexSnapshot(current)||current.epoch!==epoch)throw Object.assign(new Error('다른 탭에서 저장소를 초기화했어요. 백업 후 새로고침해 주세요.'),{zrmConflict:true});
+              const data=mergeIndexSnapshots(base,local,current.data);
+              const next={rev:current.rev+1,epoch:current.epoch,savedAt:Date.now(),data};
+              store.put(current,'previous');store.put(next,'current');return next;
+            });
+            // Baseline represents the local snapshot submitted, so unseen remote keys
+            // cannot be accidentally treated as locally deleted in a following write.
+            indexBaseline=local;rememberIndexRecord(committed,false);
+            storageWriteError='';
+            if(!indexPending&&!stateDirty)rememberIndexRecord(committed,true);
+            signalIndexUpdate();
+          }catch(e){
+            stateDirty=true;indexPending=null;indexConflict=!!e.zrmConflict;
+            storageWriteError=e.zrmConflict?e.message:storageErrorMessage(e);
+            console.warn('[Room Manager]',storageWriteError);break;
+          }
+        }
+        return !storageWriteError;
+      })().finally(()=>{indexPump=null;});
+    }
+    return true;
+  }
+  function signalIndexUpdate(){
+    try{localStorage.setItem(INDEX_MARKER,String(indexRevision));}catch(_){}
+    try{indexChannel?.postMessage({rev:indexRevision});}catch(_){}
+  }
+  async function syncIndexStorage(){
+    if(indexMode!=='IndexedDB'||indexSyncing||indexResetting||indexPump||stateDirty||collectionBusy()||indexConflict)return;
+    indexSyncing=true;
+    try{
+      const r=await indexTransaction('readonly',(_,current)=>current);
+      if(!validIndexSnapshot(r))throw new Error('IndexedDB 저장본 확인 실패');
+      if(r.rev>indexRevision&&!indexPump&&!stateDirty&&!collectionBusy()&&!indexResetting){
+        rememberIndexRecord(r,true);scheduleRefresh(true);
+      }
+    }catch(e){storageWriteError=storageErrorMessage(e);}
+    finally{indexSyncing=false;}
+  }
+  async function saveIndexDurably(){
+    const queued=saveStateNow(true);
+    if(indexMode!=='IndexedDB')return !!queued;
+    if(!queued)return false;
+    if(indexPump)await indexPump;
+    return !storageWriteError&&!stateDirty;
+  }
+  async function replaceIndexStorage(all){
+    if(indexMode==='read-only'){alert(indexInitNote);return false;}
+    if(indexMode!=='IndexedDB')return true;
+    indexResetting=true;
+    try{
+      if(indexPump)await indexPump;
+      const next=await indexTransaction('readwrite',(store,current)=>{
+        if(!validIndexSnapshot(current))throw new Error('저장본을 확인하지 못했어요.');
+        const data={version:STATE_VERSION,aliases:all?{}:{...current.data.aliases,...state.aliases},index:{},plotMeta:{},collectionCompletion:{room:0,plot:0}};
+        const r={rev:current.rev+1,epoch:current.epoch+1,savedAt:Date.now(),data};
+        // Deliberate deletion must never be undone by automatic previous-copy recovery.
+        store.put(r,'current');store.put(r,'previous');return r;
+      });
+      stateDirty=false;indexConflict=false;indexPending=null;rememberIndexRecord(next,true);
+      try{localStorage.removeItem(STORAGE_KEY);}catch(_){}
+      signalIndexUpdate();return true;
+    }catch(e){alert('저장소 초기화 실패 · '+(e?.message||e));return false;}
+    finally{indexResetting=false;}
+  }
+  async function showIndexStorageDiagnostics(){
+    ensureDataLoaded();
+    let persisted='지원 안 함',usage='확인 불가';
+    try{
+      if(navigator.storage?.persisted){
+        let yes=await navigator.storage.persisted();
+        if(!yes&&navigator.storage.persist)yes=await navigator.storage.persist();
+        persisted=yes?'허용':'미허용';
+      }
+    }catch(_){persisted='확인 실패';}
+    try{const e=await navigator.storage?.estimate?.();if(e?.quota)usage=(e.usage/1048576).toFixed(2)+' / '+(e.quota/1048576).toFixed(2)+' MiB (사이트 전체)';}catch(_){}
+    const saved=await saveIndexDurably();
+    const report=['Room Manager 저장 진단','저장소: '+indexMode,'저장 상태: '+(saved?'정상':'확인 필요'),'대화방: '+roomCollectionCount()+'개 / 플롯: '+plotCollectionCount()+'개','별명: '+Object.keys(state.aliases).length+'개','전체 수집: 대화방 '+(collectionCompletion.room?'완료':'미확인')+' / 플롯 '+(collectionCompletion.plot?'완료':'미확인'),'최근 IndexedDB 저장: '+(indexSavedAt?new Date(indexSavedAt).toLocaleString():'없음'),'저장본 버전: '+indexRevision,'복구: '+(indexRecovered?'직전 저장본':'없음'),'영속 저장: '+persisted,'저장 용량: '+usage,'오류: '+(storageReadError||storageWriteError||'없음'),indexInitNote].filter(Boolean).join('\n');
+    if(typeof prompt==='function')prompt('진단 내용을 복사해 제보할 수 있어요.',report);else alert(report);
   }
 
   function keyOf(type, id) {
@@ -441,7 +653,8 @@
   }
 
   // 수집 데이터만 비운다. 사용자가 붙인 별명은 유지한다.
-  function resetCollectedIndex() {
+  async function resetCollectedIndex() {
+    if(!await replaceIndexStorage(false))return false;
     state.index = {};
     state.plotMeta = {};
     collectionCompletion={room:0,plot:0};
@@ -456,17 +669,17 @@
     localStorage.removeItem(ROOM_API_BACKFILL_LOCK_KEY);
     localStorage.removeItem(LEGACY_ROOM_API_BACKFILL_LOCK_KEY);
     localStorage.removeItem(CLEANUP_STAMP_KEY);
-    saveStateNow();
+    stateDirty=true;return await saveIndexDurably();
   }
 
   // 전부 지우고 처음부터 다시 수집한다. 별명은 유지된다.
-  window.zrmResetIndex = function () {
+  window.zrmResetIndex = async function () {
     if (!requireCollectionIdle()) return '작업 진행 중';
-    resetCollectedIndex();
+    if(!await resetCollectedIndex())return '인덱스 초기화 실패';
     return '인덱스를 비웠습니다. 별명은 그대로입니다. 대화방/플롯 목록에서 전체 수집을 다시 실행해 주세요.';
   };
 
-  function deleteAllRoomManagerData() {
+  async function deleteAllRoomManagerData() {
     if (collectionBusy()) {
       alert('수집 중에는 데이터를 삭제할 수 없습니다. 먼저 중지를 눌러 주세요.');
       return false;
@@ -487,6 +700,7 @@
       saveTimer = null;
     }
 
+    if(!await replaceIndexStorage(true))return false;
     state.aliases = {};
     state.index = {};
     state.plotMeta = {};
@@ -1565,7 +1779,7 @@
   }
 
   function collectionBusy() {
-    return Boolean(roomCollectionPromise || plotCollectionPromise || collectionRunning() || convertRunning || plotDeleting);
+    return Boolean(indexResetting || roomCollectionPromise || plotCollectionPromise || collectionRunning() || convertRunning || plotDeleting);
   }
   function requireCollectionIdle() {
     if (!collectionBusy()) return true;
@@ -2506,7 +2720,7 @@
           }
         : await collectRoomMetaViaApi(force, force ? seenRoomKeys : null);
 
-      const roomSaved=!collectionAborted&&listCompleted?finishCollectionSave('room'):saveStateNow(true);
+      const roomSaved=await (!collectionAborted&&listCompleted?finishCollectionSave('room'):saveIndexDurably());
       const profiles = {
         targets: apiProfiles.targets,
         attempted: apiProfiles.attempted,
@@ -2866,7 +3080,7 @@
         reconcileStoredPlots(seenPlotKeys);
       }
 
-      const plotSaved=!collectionAborted&&listCompleted?finishCollectionSave('plot'):saveStateNow(true);
+      const plotSaved=await (!collectionAborted&&listCompleted?finishCollectionSave('plot'):saveIndexDurably());
       // 사용자가 보던 위치로 돌아간다.
       setScrollTop(host, originalTop);
 
@@ -2981,7 +3195,7 @@
         const incoming = parseRoomManagerBackup(JSON.parse(await file.text()));
         if (!requireCollectionIdle()) return;
         mergeRoomManagerBackup(incoming);stateDirty=true;
-        if(!saveStateNow(true))throw new Error(storageReadError||storageWriteError||'브라우저 저장 실패');
+        if(!await saveIndexDurably())throw new Error(storageReadError||storageWriteError||'브라우저 저장 실패');
         scheduleRefresh();
         alert('불러오기 완료 · 저장된 플롯 ' + plotCollectionCount() + '개');
       } catch (error) {
@@ -3147,6 +3361,7 @@
             '<div class="zrm-collection-actions">' +
               '<button type="button" data-zrm-action="export">내보내기</button>' +
               '<button type="button" data-zrm-action="import">불러오기</button>' +
+              '<button type="button" data-zrm-action="storage-diag">저장 진단</button>' +
               '<button type="button" data-zrm-action="delete">데이터 삭제</button>' +
             '</div>' +
           '</div>';
@@ -3159,6 +3374,7 @@
           closeCollectionPopup();
           exportRoomManagerData();
         });
+        modal.querySelector('[data-zrm-action="storage-diag"]').addEventListener('click', () => {closeCollectionPopup();void showIndexStorageDiagnostics();});
         modal.querySelector('[data-zrm-action="import"]').addEventListener('click', () => {
           closeCollectionPopup();
           importRoomManagerData();
@@ -3442,6 +3658,7 @@
           (isRoom ? '<button type="button" data-zrm-action="force-collect">다시 전체 수집</button>' : '') +
           '<button type="button" data-zrm-action="export">내보내기</button>' +
           '<button type="button" data-zrm-action="import">불러오기</button>' +
+              '<button type="button" data-zrm-action="storage-diag">저장 진단</button>' +
           '<button type="button" data-zrm-action="delete">데이터 삭제</button>' +
           (!isRoom ? '<button type="button" data-zrm-action="plot-delete">선택 삭제</button>' : '') +
         '</div>' +
@@ -3483,7 +3700,8 @@
       closeCollectionPopup();
       exportRoomManagerData();
     });
-    modal.querySelector('[data-zrm-action="import"]').addEventListener('click', () => {
+    modal.querySelector('[data-zrm-action="storage-diag"]').addEventListener('click', () => {closeCollectionPopup();void showIndexStorageDiagnostics();});
+        modal.querySelector('[data-zrm-action="import"]').addEventListener('click', () => {
       closeCollectionPopup();
       importRoomManagerData();
     });
@@ -5316,7 +5534,8 @@
     return changed;
   }
 
-  function start() {
+  async function start() {
+    await initIndexStorage();
     // v1은 API 실행 시작 시점에 너무 일찍 기록되던 잠금이므로 사용하지 않는다.
     try { localStorage.removeItem(LEGACY_ROOM_API_BACKFILL_LOCK_KEY); } catch (_) {}
 
@@ -5347,6 +5566,7 @@
 
     document.addEventListener('visibilitychange', () => {
       if(document.visibilityState==='hidden')saveStateNow(true);
+      else void syncIndexStorage();
       if (collectionRunning() && document.visibilityState === 'visible') void holdScreenAwake();
     });
 
