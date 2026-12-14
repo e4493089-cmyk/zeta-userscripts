@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.59
+// @version      1.1.60
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -11009,16 +11009,16 @@ function makeUUID(){if(typeof crypto.randomUUID==='function')return crypto.rando
 const DEFAULT={_custom:[],enabled:true,surfaceColor:'#ffffff',uiText:'#191919',avatarSize:32,avatarRadius:50,avatarBorder:0,avatarColor:'#cbd5e1',avatarShow:true,
  userBg:'#fee500',charBg:'#ffffff',userText:'#242424',charText:'#242424',actionColor:'#7b8190',nameColor:'#52606b',
  userAlpha:100,charAlpha:100,userRadius:16,charRadius:16,border:0,borderColor:'#d8dce3',padding:12,
- replyCount:false,replyCountSpaces:true,highlightEnabled:false,highlightColor:'#fff176',highlightAlpha:55,highlightSize:50,fontSize:15,nameSize:12,narratorColor:'#56636d',narratorFont:'default',lineHeight:1.65,letterSpace:0,dialogFont:'default',actionFont:'default',nameFont:'default',
+ highlightEnabled:false,highlightColor:'#fff176',highlightAlpha:55,highlightSize:50,fontSize:15,nameSize:12,narratorColor:'#56636d',narratorFont:'default',lineHeight:1.65,letterSpace:0,dialogFont:'default',actionFont:'default',nameFont:'default',
  bgColor:'#b2c7d9',image:'none',imageFit:'cover',imageRepeat:'no-repeat',imageTileSize:240,imageX:50,imageY:50,imageBlur:0,imageDark:0,
  messageGap:14,bubbleWidth:82,avatarGap:8,buttonSide:'right',buttonBottom:100};
 const GROUPS={profile:['프로필',['avatarSize','avatarRadius','avatarBorder','avatarColor','avatarShow']],
  bubble:['말풍선',['userBg','charBg','userText','charText','userAlpha','charAlpha','userRadius','charRadius','border','borderColor','padding']],
- text:['글씨',['replyCount','replyCountSpaces','highlightEnabled','highlightColor','highlightAlpha','highlightSize','fontSize','nameSize','lineHeight','letterSpace','actionColor','nameColor','dialogFont','actionFont','nameFont','narratorColor','narratorFont']],
+ text:['글씨',['highlightEnabled','highlightColor','highlightAlpha','highlightSize','fontSize','nameSize','lineHeight','letterSpace','actionColor','nameColor','dialogFont','actionFont','nameFont','narratorColor','narratorFont']],
  background:['배경',['bgColor','surfaceColor','uiText','imageFit','imageRepeat','imageTileSize','imageX','imageY','imageBlur','imageDark']],
  ooc:['OOC',[]],
  settings:['저장',[]]};
-const SPECS={replyCount:['AI 답변 글자수 표시'],replyCountSpaces:['글자수에 공백 포함'],highlightSize:['형광펜 두께',5,100,5,'%'],highlightEnabled:['대사에만 형광펜'],highlightColor:['형광펜 색'],highlightAlpha:['형광펜 불투명도',0,100,1,'%'],imageRepeat:['배경 반복',{'no-repeat':'반복 없음',repeat:'전체 반복','repeat-x':'가로 반복','repeat-y':'세로 반복'}],imageTileSize:['반복 이미지 너비',40,1000,10,'px'],narratorColor:['나레이션 색'],narratorFont:['나레이션 폰트'],surfaceColor:['메뉴·팝업·입력창 배경'],uiText:['메뉴·팝업 글씨'],avatarSize:['프로필 크기',20,100,1,'px'],avatarRadius:['프로필 둥글기',0,50,1,'%'],avatarBorder:['프로필 테두리',0,6,1,'px'],avatarColor:['프로필 테두리 색'],avatarShow:['프로필 표시'],
+const SPECS={highlightSize:['형광펜 두께',5,100,5,'%'],highlightEnabled:['대사에만 형광펜'],highlightColor:['형광펜 색'],highlightAlpha:['형광펜 불투명도',0,100,1,'%'],imageRepeat:['배경 반복',{'no-repeat':'반복 없음',repeat:'전체 반복','repeat-x':'가로 반복','repeat-y':'세로 반복'}],imageTileSize:['반복 이미지 너비',40,1000,10,'px'],narratorColor:['나레이션 색'],narratorFont:['나레이션 폰트'],surfaceColor:['메뉴·팝업·입력창 배경'],uiText:['메뉴·팝업 글씨'],avatarSize:['프로필 크기',20,100,1,'px'],avatarRadius:['프로필 둥글기',0,50,1,'%'],avatarBorder:['프로필 테두리',0,6,1,'px'],avatarColor:['프로필 테두리 색'],avatarShow:['프로필 표시'],
  userBg:['내 말풍선'],charBg:['캐릭터 말풍선'],userText:['내 대사 색'],charText:['캐릭터 대사 색'],actionColor:['지문 색'],nameColor:['이름 색'],userAlpha:['내 말풍선 불투명도',0,100,1,'%'],charAlpha:['캐릭터 말풍선 불투명도',0,100,1,'%'],userRadius:['내 말풍선 둥글기',0,40,1,'px'],charRadius:['캐릭터 말풍선 둥글기',0,40,1,'px'],border:['말풍선 테두리',0,6,1,'px'],borderColor:['말풍선 테두리 색'],padding:['말풍선 안쪽 여백',4,30,1,'px'],
  fontSize:['글씨 크기',10,32,1,'px'],nameSize:['이름 크기',9,24,1,'px'],lineHeight:['줄 간격',1,2.5,0.05,'배'],letterSpace:['자간',-1,4,0.1,'px'],dialogFont:['대사 폰트'],actionFont:['지문 폰트'],nameFont:['이름 폰트'],
  bgColor:['배경색'],imageFit:['이미지 크기',{cover:'화면 채우기',contain:'전체 보이기',auto:'원본 크기'}],imageX:['이미지 가로 위치',0,100,1,'%'],imageY:['이미지 세로 위치',0,100,1,'%'],imageBlur:['이미지 흐림',0,20,1,'px'],imageDark:['이미지 어둡기',0,80,1,'%'],
@@ -11251,7 +11251,7 @@ const COUNT_AI=':is(.message-context-menu-trigger.self-start,.message-context-me
 const COUNT_USER=':is(.message-context-menu-trigger.bg-bubble-user,[data-sentry-component="RightTextContent"])';
 const COUNT_SKIP=':is([hidden],[inert],[aria-hidden="true"],[data-zlm-ooc-empty],[data-zlm-hidden],[data-zm-hidden],script,style,button,svg,.caption1,[data-capture-page])';
 const COUNT_ATTR='data-zts-reply-count';
-let replyObserver=null,replyTimer=0,replySettingsKey='',replyDirty=new Set(),replyHosts=new Map();
+let replyObserver=null,replyTimer=0,replyDirty=new Set(),replyHosts=new Map();
 function stripReplyInternals(value){
  let s=String(value||'');
  s=s.replace(/(?:<!--\s*|&lt;!--\s*)?ZETA_LOCAL_MEMORY_V1\b[\s\S]{0,55000}?ZETA_LOCAL_MEMORY_END\b(?:\s*(?:-->|--&gt;))?/g,'')
@@ -11262,13 +11262,13 @@ function stripReplyInternals(value){
  if(/ZETA_LOCAL_MEMORY_(?:V1|END)|ZETA_MEMORY_CONTEXT_V2|ZETA_USER_OOC_V1/.test(s))return null;
  return s;
 }
-function replyStoryCount(value,spaces=true){
+function replyStoryCount(value){
  const clean=stripReplyInternals(value);if(clean===null)return null;
  const text=clean.replace(/[\u200b\ufeff]/g,'').split(/\r?\n/).map(line=>line.trim())
  .filter(line=>!/^(?:\*{1,2})?\s*#?\s*(?:\[\s*#?\s*\d+\s*\]|\d+)\s*\|.*(?:\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]\s*\d{1,2}).*\|/.test(line))
  .join('\n').trim();
  // Do not count artificial line separators between rendered paragraphs.
- return Array.from(spaces?text.replace(/\n/g,''):text.replace(/\s/g,'')).length;
+ return Array.from(text.replace(/\n/g,'')).length;
 }
 function replyElementVisible(el,row,cache){
  if(!el)return false;
@@ -11300,7 +11300,7 @@ function updateReplyCount(row){
  if([...body.querySelectorAll(COUNT_USER)].some(el=>replyElementVisible(el,row,cache))){clear();return;}
  const roots=[...body.querySelectorAll(COUNT_TEXT)].filter(el=>el.closest(COUNT_AI)&&!el.parentElement?.closest(COUNT_TEXT)&&replyElementVisible(el,row,cache));
  if(!roots.length){clear();return;}
- const count=replyStoryCount(roots.map(el=>replyRenderedText(el,row,cache)).join('\n'),config.replyCountSpaces);
+ const count=replyStoryCount(roots.map(el=>replyRenderedText(el,row,cache)).join('\n'));
  if(!count){clear();return;}
  if(old&&old!==body)old.removeAttribute(COUNT_ATTR);
  const label=count.toLocaleString('ko-KR')+'자';
@@ -11320,14 +11320,6 @@ function queueReplyRows(node){
 }
 function scheduleReplyCounts(){if(!replyTimer)replyTimer=setTimeout(flushReplyCounts,450);}
 function syncReplyCounts(){
- const key=JSON.stringify([config.replyCount,config.replyCountSpaces]);
- if(replySettingsKey===key&&(!config.replyCount||replyObserver))return;
- replySettingsKey=key;
- if(!config.replyCount){
-  replyObserver?.disconnect();replyObserver=null;clearTimeout(replyTimer);replyTimer=0;
-  for(const body of replyHosts.values())body.removeAttribute(COUNT_ATTR);
-  replyHosts.clear();replyDirty.clear();document.getElementById('zts-reply-count-style')?.remove();return;
- }
  if(!document.getElementById('zts-reply-count-style')){
   const style=document.createElement('style');style.id='zts-reply-count-style';
   style.textContent='[role="log"][aria-label="Chat messages"] [data-zts-reply-count]::after{content:attr(data-zts-reply-count)!important;display:block!important;align-self:flex-end!important;width:max-content!important;max-width:100%!important;margin:2px 12px 3px auto!important;font:400 10px/1.3 -apple-system,BlinkMacSystemFont,sans-serif!important;color:var(--kt-ai-name,#8a8a91)!important;letter-spacing:0!important;pointer-events:none!important;}';
