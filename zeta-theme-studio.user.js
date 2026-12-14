@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.63
+// @version      1.1.64
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -8118,6 +8118,16 @@ function bookOnly(record){
     }
 
     /* 바깥 시트: 기존 카카오톡 테마의 흰 배경 */
+    html.${ACTIVE} #portal-container [role="dialog"][aria-label="Image guidelines"] {
+      background:#FFFFFF !important;color:#26343C !important;color-scheme:light;
+    }
+    html.${ACTIVE} #portal-container [role="dialog"][aria-label="Image guidelines"]
+      :is(h2,p,li,span,div):not(button *,button):is([class*="text-white"],[class*="text-gray-"]) {
+      color:#34434C !important;
+    }
+    html.${ACTIVE} #portal-container .kt-message-actions-sheet > ul > li {
+      border-color:#E2E7EA !important;
+    }
     html.${ACTIVE} #portal-container .kt-message-actions-sheet {
       background: #FFFFFF !important;
       color: #26343C !important;
@@ -10357,6 +10367,16 @@ function bookOnly(record){
   function markMessageActionSheet() {
     const portal = document.getElementById('portal-container');
     if (!portal) return;
+
+    // Desktop right click uses a nested list, not the mobile sheet wrapper.
+    for(const list of portal.querySelectorAll('div.bg-gray-sub1 > ul')){
+      const buttons=[...list.querySelectorAll(':scope > li > button')];
+      const labels=buttons.map(b=>normalizeText(b.textContent));
+      if(!labels.includes('복사')||!labels.includes('캡처')||
+         !labels.some(t=>t==='책갈피 설정'||t==='책갈피 해제'))continue;
+      list.parentElement.classList.add('kt-message-actions-sheet');
+      buttons.forEach((btn,i)=>btn.classList.toggle('kt-message-action-danger',labels[i]==='삭제'));
+    }
 
     portal.querySelectorAll('[data-sentry-component="KeyboardAvoidingView"], :scope > *')
       .forEach(layer => {
