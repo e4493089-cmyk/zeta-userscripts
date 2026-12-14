@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.62
+// @version      1.1.63
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -23,6 +23,13 @@ const root=document.documentElement;if(!root){setTimeout(bootstrap,25);return;}
 const marker='data-zts-frame-bootstrap';if(root.hasAttribute(marker))return;root.setAttribute(marker,'');
 function run(){if(root.getAttribute(marker)==='ready')return;root.setAttribute(marker,'ready');start();}
 function start(){
+const bookUI='#zlm-overlay,#zlm-button,#zlm-launcher-style,#zlm-uicons-font,#zlm-ooc-mask-style,#zlm-toast,#zerobook-diagnostic-fallback,#zerobook-diagnostic-modal';
+function bookOnly(record){
+ const own=node=>(node?.nodeType===1?node:node?.parentElement)?.closest?.(bookUI);
+ if(own(record.target))return true;
+ const nodes=[...record.addedNodes,...record.removedNodes];
+ return nodes.length>0&&nodes.every(own);
+}
 
 
 /* 설치: 기존 카톡/커스텀 테마는 끄고 이 파일만 켜세요.
@@ -9566,10 +9573,11 @@ function start(){
   }
 
   function installStyle() {
-    const effectiveCSS = window.__ztsBasePalette ? window.__ztsBasePalette(CSS) : CSS;
+    const effectiveCSS = (window.__ztsBasePalette ? window.__ztsBasePalette(CSS) : CSS)+'\nhtml{--zts-base-ready:1}';
     const existing = document.getElementById(STYLE_ID);
     if (existing) {
       if (existing.textContent !== effectiveCSS) existing.textContent = effectiveCSS;
+      if(existing.sheet?.disabled)existing.sheet.disabled=false;
       const media = window.__ztsBaseEnabled === false ? 'not all' : 'all';
       if (existing.media !== media) existing.media = media;
       return;
@@ -10853,6 +10861,7 @@ function start(){
   }
 
   function handleThemeMutations(records) {
+    records=records.filter(r=>!bookOnly(r));if(!records.length)return;
     if (!document.getElementById('zts-base-theme-style') &&
         !document.getElementById('zeta-custom-theme-style')) {
       window.__ztsBaseRestoreTheme?.();
@@ -11213,6 +11222,7 @@ function css(){
  // Capture header overrides follow custom background rules.
  rules.push("html.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-zts-capture-header],[data-sentry-component=\"CaptureModeHeader\"],header:has([data-testid^=\"capture-mode-header-\"]),nav:has([data-testid^=\"capture-mode-header-\"]),.kt-chat-header-layer:has([data-testid^=\"capture-mode-header-\"]),[class~=\"top-0\"]:has([data-testid^=\"capture-mode-header-\"]):not(:has([role=\"log\"],[data-capture-page]))),html.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-zts-capture-header],[data-sentry-component=\"CaptureModeHeader\"],header:has([data-testid^=\"capture-mode-header-\"]),nav:has([data-testid^=\"capture-mode-header-\"]),.kt-chat-header-layer:has([data-testid^=\"capture-mode-header-\"]),[class~=\"top-0\"]:has([data-testid^=\"capture-mode-header-\"]):not(:has([role=\"log\"],[data-capture-page]))) :is(header,nav){background:rgb(255,255,255)!important;background-image:none!important;background-color:rgb(255,255,255)!important;color:rgb(38,52,60)!important;-webkit-text-fill-color:currentColor!important;border-color:rgb(228,233,236)!important;}html.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-zts-capture-header],[data-sentry-component=\"CaptureModeHeader\"],header:has([data-testid^=\"capture-mode-header-\"]),nav:has([data-testid^=\"capture-mode-header-\"]),.kt-chat-header-layer:has([data-testid^=\"capture-mode-header-\"]),[class~=\"top-0\"]:has([data-testid^=\"capture-mode-header-\"]):not(:has([role=\"log\"],[data-capture-page]))) :is(h1,h2,h3,h4,p,div,span,button,a,svg,[class*=\"text-white\"]){color:rgb(38,52,60)!important;-webkit-text-fill-color:currentColor!important;text-shadow:none!important;}html.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-zts-capture-header],[data-sentry-component=\"CaptureModeHeader\"],header:has([data-testid^=\"capture-mode-header-\"]),nav:has([data-testid^=\"capture-mode-header-\"]),.kt-chat-header-layer:has([data-testid^=\"capture-mode-header-\"]),[class~=\"top-0\"]:has([data-testid^=\"capture-mode-header-\"]):not(:has([role=\"log\"],[data-capture-page]))) svg :is([fill=\"white\"],[fill=\"#fff\"],[fill=\"#ffffff\"]){fill:currentColor!important;}html.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-zts-capture-header],[data-sentry-component=\"CaptureModeHeader\"],header:has([data-testid^=\"capture-mode-header-\"]),nav:has([data-testid^=\"capture-mode-header-\"]),.kt-chat-header-layer:has([data-testid^=\"capture-mode-header-\"]),[class~=\"top-0\"]:has([data-testid^=\"capture-mode-header-\"]):not(:has([role=\"log\"],[data-capture-page]))) svg :is([stroke=\"white\"],[stroke=\"#fff\"],[stroke=\"#ffffff\"]){stroke:currentColor!important;}\nhtml.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-sentry-component=\"CapturePreview\"],section:has(> header :is([aria-label=\"Save captured image\"],[aria-label=\"Share captured image\"]))) > :is(header,div:has(> header)),html.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-sentry-component=\"CapturePreview\"],section:has(> header :is([aria-label=\"Save captured image\"],[aria-label=\"Share captured image\"]))) > :is(header,div:has(> header)) :is(header,nav){background:rgb(255,255,255)!important;background-image:none!important;background-color:rgb(255,255,255)!important;color:rgb(38,52,60)!important;-webkit-text-fill-color:currentColor!important;border-color:rgb(228,233,236)!important;}html.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-sentry-component=\"CapturePreview\"],section:has(> header :is([aria-label=\"Save captured image\"],[aria-label=\"Share captured image\"]))) > :is(header,div:has(> header)) :is(h1,h2,h3,h4,p,div,span,button,a,svg,[class*=\"text-white\"]){color:rgb(38,52,60)!important;-webkit-text-fill-color:currentColor!important;text-shadow:none!important;}html.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-sentry-component=\"CapturePreview\"],section:has(> header :is([aria-label=\"Save captured image\"],[aria-label=\"Share captured image\"]))) > :is(header,div:has(> header)) svg :is([fill=\"white\"],[fill=\"#fff\"],[fill=\"#ffffff\"]){fill:currentColor!important;}html.zts-enabled.zts-enabled.zts-enabled :is(#zeta,#contents,body) :is([data-sentry-component=\"CapturePreview\"],section:has(> header :is([aria-label=\"Save captured image\"],[aria-label=\"Share captured image\"]))) > :is(header,div:has(> header)) svg :is([stroke=\"white\"],[stroke=\"#fff\"],[stroke=\"#ffffff\"]){stroke:currentColor!important;}");
  rules.push("html.zts-enabled.zts-enabled.zts-enabled main#contents .kt-chat-header-layer:has(> .overflow-hidden > [data-testid=\"scene-header\"]:is([inert],.opacity-0.-translate-y-full)){background:transparent!important;background-color:transparent!important;background-image:none!important;box-shadow:none!important;border-color:transparent!important;}");
+ rules.push('html{--zts-sheet-ready:1}html.zts-enabled{--zts-theme-on:1}');
  return rules.join('\n');
 }
 let paletteKey='',paletteSource='',paletteResult='';
@@ -11226,11 +11236,25 @@ window.__ztsBasePalette=source=>{
  if(config._custom.includes('userBg')){const rgb=[1,3,5].map(i=>parseInt(config.userBg.slice(i,i+2),16)).join(',');paletteResult=paletteResult.replace(/rgba\(\s*254\s*,\s*229\s*,\s*0\s*,/g,'rgba('+rgb+',');}
  return paletteResult;
 };
+let styleCheckQueued=false;
+const styleWatch=new MutationObserver(()=>{
+ if(styleCheckQueued)return;
+ styleCheckQueued=true;
+ requestAnimationFrame(()=>{
+  styleCheckQueued=false;
+  if(!cssApplied())paint();
+ });
+});
 function paint(){
+ styleWatch.disconnect();
  if(renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE))showRoomAvatar(renderedRoomAvatar);
  document.documentElement.classList.toggle('zts-enabled',config.enabled);
  window.__ztsBaseEnabled=config.enabled;window.__ztsBaseRefreshStyle?.();
  let el=document.getElementById(STYLE);if(!el){el=document.createElement('style');el.id=STYLE;document.documentElement.append(el);}const nextCSS=css();if(el.textContent!==nextCSS)el.textContent=nextCSS;
+ if(el.media!=='all')el.media='all';if(el.sheet?.disabled)el.sheet.disabled=false;
+ for(const sheet of [el,document.getElementById('zts-base-theme-style')]){
+  if(sheet)styleWatch.observe(sheet,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['media','disabled']});
+ }
  // Geometry and text metrics are legitimate inputs to the highlight renderer.
  const key=JSON.stringify([config.enabled,config.highlightEnabled,fontEpoch,...['highlightColor','highlightAlpha','highlightSize','fontSize','nameSize','lineHeight','letterSpace','padding','border','bubbleWidth','avatarSize','avatarShow','avatarBorder','avatarGap','dialogFont','actionFont','narratorFont','nameFont','messageGap'].map(k=>[config._custom.includes(k),config[k]])]);
  if(key!==highlightPaintKey){highlightPaintKey=key;syncHighlights();}
@@ -11252,7 +11276,7 @@ function flushHighlights(){highlightFrame=0;if(!highlightRegistry)return;
  for(const [bubble,ranges]of highlightBubbles)if(!bubble.isConnected){ranges.forEach(r=>highlightRegistry.delete(r));highlightResize?.unobserve(bubble);clearMarker(bubble);highlightBubbles.delete(bubble);}
  for(const bubble of dirtyBubbles){(highlightBubbles.get(bubble)||[]).forEach(r=>highlightRegistry.delete(r));highlightBubbles.delete(bubble);if(!bubble.isConnected||!bubble.closest(chat))continue;
   const ranges=[],walker=document.createTreeWalker(bubble,NodeFilter.SHOW_TEXT);let t;
-  while((t=walker.nextNode())){if(!t.textContent.trim()||t.parentElement.closest('em,i,code,pre,button,svg,.caption1,[aria-hidden="true"],[data-sentry-component="NarratorBubble"]')||t.parentElement.closest(B)!==bubble)continue;const range=document.createRange();range.selectNodeContents(t);ranges.push(range);highlightRegistry.add(range);}
+  while((t=walker.nextNode())){if(!t.textContent.trim()||t.parentElement.closest('[data-zlm-ooc-empty],em,i,code,pre,button,svg,.caption1,[aria-hidden="true"],[data-sentry-component="NarratorBubble"]')||t.parentElement.closest(B)!==bubble)continue;const range=document.createRange();range.selectNodeContents(t);ranges.push(range);highlightRegistry.add(range);}
   highlightBubbles.set(bubble,ranges);drawMarker(bubble,ranges);highlightResize?.observe(bubble);
  }dirtyBubbles.clear();
 }
@@ -11261,8 +11285,8 @@ function syncHighlights(){
  if(highlightObserver){for(const b of highlightBubbles.keys())dirtyBubbles.add(b);if(!highlightFrame)highlightFrame=requestAnimationFrame(flushHighlights);return;}
  highlightRegistry=new Set();highlightResize=new ResizeObserver(entries=>{for(const e of entries)dirtyBubbles.add(e.target);if(!highlightFrame)highlightFrame=requestAnimationFrame(flushHighlights);});
  document.querySelectorAll(B).forEach(b=>dirtyBubbles.add(b));flushHighlights();
- highlightObserver=new MutationObserver(records=>{for(const r of records){if(r.target.nodeType===1&&r.target.closest('style,script,#zeta-theme-studio,#zts-header-control'))continue;queueHighlightBubble(r.target);for(const n of r.addedNodes)queueHighlightBubble(n);}if(!highlightFrame)highlightFrame=requestAnimationFrame(flushHighlights);});
- highlightObserver.observe(document.documentElement,{subtree:true,childList:true,characterData:true});
+ highlightObserver=new MutationObserver(records=>{if(records.every(bookOnly))return;for(const r of records){if(bookOnly(r))continue;if(r.target.nodeType===1&&r.target.closest('style,script,#zeta-theme-studio,#zts-header-control'))continue;queueHighlightBubble(r.target);for(const n of r.addedNodes)queueHighlightBubble(n);}if(!highlightFrame)highlightFrame=requestAnimationFrame(flushHighlights);});
+ highlightObserver.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["data-zlm-ooc-empty"]});
 }
 function schedulePaint(){if(paintQueued)return;paintQueued=true;requestAnimationFrame(()=>{paintQueued=false;paint();});}
 // Independent resource lifecycles: changing background never unloads a font, and vice versa.
@@ -11290,7 +11314,7 @@ function installAssets(){syncBackground();const pending=syncFonts();schedulePain
 function frameElements(includeHidden=false){return [...document.querySelectorAll('iframe')].filter(f=>{try{return new URL(f.src,location.href).origin===FRAME&&/^\/v\d+\/(?:index\.html)?\/?$/.test(new URL(f.src,location.href).pathname)&&(includeHidden||(!f.hidden&&f.getAttribute('aria-hidden')!=='true'&&getComputedStyle(f).display!=='none'&&getComputedStyle(f).visibility!=='hidden'&&f.getClientRects().length>0));}catch{return false;}});}
 const sentAssets=new WeakMap(),sentRoomAvatars=new WeakMap();
 function sendState(target){
- try{const payload={type:CHANNEL,action:'state',config};const previous=sentAssets.get(target);if(!previous||!sameAssetList(previous,assets))payload.assets=assets;target.postMessage(payload,FRAME);if(payload.assets)sentAssets.set(target,assets.slice());}
+ try{const payload={type:CHANNEL,action:'state',config,requestId:++stateSerial};const previous=sentAssets.get(target);if(!previous||!sameAssetList(previous,assets))payload.assets=assets;requests.set(target,payload.requestId);confirmed.delete(target);failedStyle.delete(target);target.postMessage(payload,FRAME);connection();if(payload.assets)sentAssets.set(target,assets.slice());}
  catch{status('채팅 화면에 설정을 전달하지 못했어요. 새로고침해 주세요.');}
 }
 function sendRoomAvatar(target,force=false){
@@ -11299,18 +11323,45 @@ function sendRoomAvatar(target,force=false){
 }
 function sendInitialState(target){if(!parentStateReady)return;sentAssets.delete(target);sendState(target);sendRoomAvatar(target,true);}
 function changed(){config=sanitize(config);installAssets();save();clearTimeout(frameTimer);frameTimer=setTimeout(()=>frameElements().forEach(f=>sendState(f.contentWindow)),100);}
-const seen=new WeakSet(),frameDocked=new WeakMap();let lastAck=0,frameHasState=false,parentStateReady=false;
+const seen=new WeakSet(),frameDocked=new WeakMap();const requests=new WeakMap(),confirmed=new WeakSet(),failedStyle=new WeakSet();let stateSerial=0,frameHasState=false,parentStateReady=false;
 window.addEventListener('message',event=>{const d=event.data;if(!d||d.type!==CHANNEL)return;
  if(TOP&&event.origin===FRAME&&frameElements(true).some(f=>f.contentWindow===event.source)){
   if(d.action==='avatar-roster'&&d.roomKey===currentRoomAvatarKey()&&Array.isArray(d.roster)){const next=d.roster.filter(a=>a&&/^[A-Za-z0-9_-]{1,100}$/.test(a.id)&&typeof a.name==='string').slice(0,100).map(a=>({id:a.id,name:a.name.slice(0,100)}));if(JSON.stringify(next)!==JSON.stringify(avatarRoster)){avatarRoster=next;if(shadow&&activeTab==='profile'&&!shadow.getElementById('panel').hidden)render();}}
-  if(d.action==='ready'&&parentStateReady){sendInitialState(event.source);}if(d.action==='ack'){lastAck=Date.now();frameDocked.set(event.source,!!d.docked);connection();dockButton();}if(d.action==='capture'){frameCapture.set(event.source,!!d.active);dockButton();}if(d.action==='open')openPanel();
+  if(d.action==='ready'&&parentStateReady){frameDocked.delete(event.source);sendInitialState(event.source);}if(d.action==='dock'){frameDocked.set(event.source,!!d.docked);dockButton();}
+  if(d.action==='ack'&&Number.isSafeInteger(d.requestId)&&requests.get(event.source)===d.requestId){
+   if(d.applied===true){confirmed.add(event.source);failedStyle.delete(event.source);}
+   else{confirmed.delete(event.source);failedStyle.add(event.source);}
+   frameDocked.set(event.source,!!d.docked);connection();dockButton();
+  }if(d.action==='capture'){frameCapture.set(event.source,!!d.active);dockButton();}if(d.action==='open')openPanel();
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='room-avatar'){
   showRoomAvatar(d.roomAvatar);parent.postMessage({type:CHANNEL,action:'avatar-roster',roomKey:d.roomKey,roster:collectAvatarRoster()},event.origin);
  }else if(isFrame&&event.source===parent&&HOSTS.includes(event.origin)&&d.action==='state'){
-  config=sanitize(d.config);if(hasOwn(d,'roomAvatar'))showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';frameHasState=true;installAssets();parent.postMessage({type:CHANNEL,action:'ack',docked:dockButton()},event.origin);
+  const seq=++applySerial;config=sanitize(d.config);if(hasOwn(d,'roomAvatar'))showRoomAvatar(d.roomAvatar);if(d.assets)assets=validateAssets(d.assets);if(config.image!=='none'&&!assets.some(a=>a.id===config.image)){if(requestedImage!==config.image){requestedImage=config.image;parent.postMessage({type:CHANNEL,action:'ready'},event.origin);}return;}requestedImage='';frameHasState=true;void verifyState(seq,event.origin,d.requestId);
  }});
 function validateAssets(list){if(!Array.isArray(list))return [];let size=0;return list.slice(0,20).filter(a=>{if(!a||!/^asset-[a-z0-9-]{1,80}$/.test(a.id)||!(a.blob instanceof Blob)||!['image','font'].includes(a.kind))return false;size+=a.blob.size;return size<=30*1024*1024&&a.blob.size<=12*1024*1024;}).map(a=>({id:a.id,kind:a.kind,name:String(a.name).slice(0,100),blob:a.blob}));}
-function connection(){if(!shadow)return;const frames=frameElements();shadow.getElementById('connection').textContent=frames.length?(Date.now()-lastAck<20000?'채팅 화면 연결됨':'채팅 연결 대기 · 안 바뀌면 Safari의 기타 웹사이트 권한을 허용하세요.'):'제타 채팅방을 열면 실제 화면에 반영돼요.';}
+function connection(){if(!shadow)return;const frames=frameElements();shadow.getElementById('connection').textContent=frames.length?(frames.every(f=>confirmed.has(f.contentWindow))?(config.enabled?'채팅 화면 테마 스타일 적용 확인':'채팅 화면 테마 꺼짐 확인'):frames.some(f=>failedStyle.has(f.contentWindow))?'테마 스타일 확인 실패 · 대화방을 새로고침해 주세요.':'채팅 연결 대기 · 안 바뀌면 Safari의 기타 웹사이트 권한을 허용하세요.'):'제타 채팅방을 열면 실제 화면에 반영돼요.';}
+let applySerial=0;
+function cssApplied(){
+ const base=document.getElementById('zts-base-theme-style'),custom=document.getElementById(STYLE);
+ if(!custom?.sheet||custom.sheet.disabled||!base?.sheet||base.sheet.disabled)return false;
+ const root=document.documentElement,computed=getComputedStyle(root);
+ return (computed.getPropertyValue('--zts-base-ready').trim()==='1')===!!config.enabled&&computed.getPropertyValue('--zts-sheet-ready').trim()==='1'&&
+  (computed.getPropertyValue('--zts-theme-on').trim()==='1')===!!config.enabled&&
+  root.classList.contains('zts-enabled')===!!config.enabled&&base.media===(config.enabled?'all':'not all');
+}
+async function verifyState(seq,origin,requestId){
+ let applied=false;
+ try{
+  await installAssets();
+  for(let pass=0;pass<3;pass++){
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   if(seq!==applySerial)return;
+   if(cssApplied()){applied=true;break;}
+   if(pass<2){window.__ztsBaseRestoreTheme?.();paint();}
+  }
+ }catch(e){console.warn('[ZETA Studio] CSS check',e);}
+ if(seq===applySerial)parent.postMessage({type:CHANNEL,action:'ack',requestId,applied,docked:dockButton()},origin);
+}
 let dock,dockParent;
 const frameCapture=new WeakMap();
 let lastCapture=false;
@@ -11371,7 +11422,7 @@ function refreshStudioDock(){
  requestAnimationFrame(()=>{
   dockFramePending=false;
   const before=!!dock?.isConnected,now=dockButton();
-  if(isFrame&&frameHasState&&before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'ack',docked:now},o);
+  if(isFrame&&frameHasState&&before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'dock',docked:now},o);
  });
 }
 window.addEventListener('resize',refreshStudioDock);
@@ -11379,7 +11430,7 @@ window.addEventListener('pageshow',()=>{restoreStudioClasses();refreshStudioDock
 new MutationObserver(records=>{
  if(records.some(r=>r.target.matches('[data-testid="chat-header-model"]')||r.target.querySelector('[data-testid="chat-header-model"]')))refreshStudioDock();
 }).observe(document.documentElement,{attributes:true,subtree:true,attributeFilter:['hidden','aria-hidden']});
-if(isFrame){function ready(){dockButton();for(const origin of HOSTS)parent.postMessage({type:CHANNEL,action:'ready'},origin);}ready();window.addEventListener('pageshow',ready);let count=0;let timer=0;function retry(){ready();clearInterval(timer);if(frameHasState||document.hidden)return;count=0;timer=setInterval(()=>{if(frameHasState||document.hidden||++count>120){clearInterval(timer);timer=0;return;}ready();},250);}window.addEventListener('pageshow',retry);document.addEventListener('visibilitychange',()=>{if(!document.hidden)retry();});retry();let queued=false,lastChat=document.querySelector(chat);new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;const currentChat=document.querySelector(chat);if(currentChat!==lastChat){lastChat=currentChat;if(currentChat)ready();}if(!document.getElementById(STYLE)||renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE)||!document.documentElement.classList.contains('zts-enabled')&&config.enabled)schedulePaint();const before=!!dock?.isConnected;const now=dockButton();if(before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'ack',docked:now},o);});}).observe(document.documentElement,{childList:true,subtree:true});return;}
+if(isFrame){function ready(){dockButton();for(const origin of HOSTS)parent.postMessage({type:CHANNEL,action:'ready'},origin);}ready();window.addEventListener('pageshow',ready);let count=0;let timer=0;function retry(){ready();clearInterval(timer);if(frameHasState||document.hidden)return;count=0;timer=setInterval(()=>{if(frameHasState||document.hidden||++count>120){clearInterval(timer);timer=0;return;}ready();},250);}window.addEventListener('pageshow',retry);document.addEventListener('visibilitychange',()=>{if(!document.hidden)retry();});retry();let queued=false,lastChat=document.querySelector(chat);new MutationObserver(records=>{if(records.every(bookOnly)||queued)return;queued=true;requestAnimationFrame(()=>{queued=false;const currentChat=document.querySelector(chat);if(currentChat!==lastChat){lastChat=currentChat;if(currentChat)ready();}if(!document.getElementById(STYLE)||!document.getElementById('zts-base-theme-style')||renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE)||!document.documentElement.classList.contains('zts-enabled')&&config.enabled)schedulePaint();const before=!!dock?.isConnected;const now=dockButton();if(before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'dock',docked:now},o);});}).observe(document.documentElement,{childList:true,subtree:true});return;}
 try{const saved=await readSaved();if(saved){config=sanitize(saved.config);assets=validateAssets(saved.assets);presets=sanitizePresets(saved.presets);}}catch{ /* Editor remains usable; saving reports the failure. */ }
 function node(tag,text,attributes={}){const el=document.createElement(tag);if(text!==null)el.textContent=text;for(const [k,v]of Object.entries(attributes))el.setAttribute(k,v);return el;}
 
@@ -11622,7 +11673,7 @@ function render(){for(const b of shadow.querySelectorAll('[data-tab]'))b.setAttr
  const resetRow=node('div',null,{class:'row reset-row'});content.append(resetRow);resetRow.append(button('기본값으로 되돌리기',()=>{for(const key of GROUPS[activeTab][1])config[key]=DEFAULT[key];config._custom=config._custom.filter(k=>!GROUPS[activeTab][1].includes(k));if(activeTab==='background')config.image='none';changed();render();}));}
 function watchFrames(){refreshRoomAvatar();for(const f of frameElements()){if(seen.has(f))continue;seen.add(f);f.addEventListener('load',()=>sendInitialState(f.contentWindow));sendInitialState(f.contentWindow);}}
 let structureQueued=false;
-new MutationObserver(records=>{if(!records.some(r=>[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1)))return;if(structureQueued)return;structureQueued=true;requestAnimationFrame(()=>{structureQueued=false;watchFrames();dockButton();if(!host.isConnected)document.documentElement.append(host);if(!document.getElementById(STYLE)||renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE))paint();});}).observe(document.documentElement,{childList:true,subtree:true});
+new MutationObserver(records=>{if(!records.some(r=>!bookOnly(r)&&[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1)))return;if(structureQueued)return;structureQueued=true;requestAnimationFrame(()=>{structureQueued=false;watchFrames();dockButton();if(!host.isConnected)document.documentElement.append(host);if(!document.getElementById(STYLE)||!document.getElementById('zts-base-theme-style')||renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE))paint();});}).observe(document.documentElement,{childList:true,subtree:true});
 const recoverStudio=()=>{if(document.hidden)return;watchFrames();paint();dockButton();frameElements().forEach(f=>sendInitialState(f.contentWindow));};window.addEventListener('pageshow',recoverStudio);document.addEventListener('visibilitychange',recoverStudio);
 window.addEventListener('pagehide',()=>{if(saveTimer)enqueueThemeSave();});
 parentStateReady=true;refreshRoomAvatar();render();await installAssets();watchFrames();dockButton();connection();
