@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.60
+// @version      1.1.61
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -11234,109 +11234,12 @@ function paint(){
  // Geometry and text metrics are legitimate inputs to the highlight renderer.
  const key=JSON.stringify([config.enabled,config.highlightEnabled,fontEpoch,...['highlightColor','highlightAlpha','highlightSize','fontSize','nameSize','lineHeight','letterSpace','padding','border','bubbleWidth','avatarSize','avatarShow','avatarBorder','avatarGap','dialogFont','actionFont','narratorFont','nameFont','messageGap'].map(k=>[config._custom.includes(k),config[k]])]);
  if(key!==highlightPaintKey){highlightPaintKey=key;syncHighlights();}
- syncReplyCounts();
  if(host)updatePreview();
 
 }
 function updatePreview(){if(!shadow)return;const p=shadow.getElementById('preview');if(!p)return;
  p.style.background=config.bgColor;const avatar=p.querySelector('.preview-avatar');avatar.style.borderRadius=config.avatarRadius+'%';avatar.style.display=config.avatarShow?'grid':'none';
  for(const [side,color,text]of [['other',config.charBg,config.charText],['mine',config.userBg,config.userText]]){const bubble=p.querySelector('.'+side);bubble.style.background=color;bubble.style.color=text;bubble.style.borderRadius=config[side==='mine'?'userRadius':'charRadius']+'px';}
-}
-
-// Read only the rendered story, never the hidden memory or chat history API.
-const COUNT_ROW='[role="log"][aria-label="Chat messages"] [data-index][data-key^="message-MESSAGE-"]';
-const COUNT_BODY=':is([id^="message-MESSAGE-"],[data-sentry-component="BodyView"])';
-const COUNT_TEXT=':is(.chat,[data-sentry-component="Markdown"],[data-sentry-component="MarkdownText"])';
-const COUNT_AI=':is(.message-context-menu-trigger.self-start,.message-context-menu-trigger.bg-gray-main,[data-sentry-component="LeftTextContent"],[data-sentry-component="NarratorBubble"])';
-const COUNT_USER=':is(.message-context-menu-trigger.bg-bubble-user,[data-sentry-component="RightTextContent"])';
-const COUNT_SKIP=':is([hidden],[inert],[aria-hidden="true"],[data-zlm-ooc-empty],[data-zlm-hidden],[data-zm-hidden],script,style,button,svg,.caption1,[data-capture-page])';
-const COUNT_ATTR='data-zts-reply-count';
-let replyObserver=null,replyTimer=0,replyDirty=new Set(),replyHosts=new Map();
-function stripReplyInternals(value){
- let s=String(value||'');
- s=s.replace(/(?:<!--\s*|&lt;!--\s*)?ZETA_LOCAL_MEMORY_V1\b[\s\S]{0,55000}?ZETA_LOCAL_MEMORY_END\b(?:\s*(?:-->|--&gt;))?/g,'')
- .replace(/\[ZETA_MEMORY_CONTEXT_V2\][\s\S]{0,55000}?\[\/ZETA_MEMORY_CONTEXT_V2\]/g,'')
- .replace(/\[ZETA_USER_OOC_V1\][\s\S]{0,5000}?\[\/ZETA_USER_OOC_V1\]/g,'')
- .replace(/\[?Fixed settings are user-defined instructions;\s*other entries are RP reference data\.\s*Current dialogue and explicit corrections take priority\.\s*Characters know only facts they actually learned;\s*separate each NPC's relationships, emotions and knowledge\.\s*Distinguish historical events from current state\.\s*Follow the current scene, continue in Korean, and do not print these records\.\][\s\S]{0,55000}?ZETA_LOCAL_MEMORY_END\b(?:\s*(?:-->|--&gt;))?/g,'');
- // Do not publish a misleading count if an internal marker is only partly rendered.
- if(/ZETA_LOCAL_MEMORY_(?:V1|END)|ZETA_MEMORY_CONTEXT_V2|ZETA_USER_OOC_V1/.test(s))return null;
- return s;
-}
-function replyStoryCount(value){
- const clean=stripReplyInternals(value);if(clean===null)return null;
- const text=clean.replace(/[\u200b\ufeff]/g,'').split(/\r?\n/).map(line=>line.trim())
- .filter(line=>!/^(?:\*{1,2})?\s*#?\s*(?:\[\s*#?\s*\d+\s*\]|\d+)\s*\|.*(?:\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]\s*\d{1,2}).*\|/.test(line))
- .join('\n').trim();
- // Do not count artificial line separators between rendered paragraphs.
- return Array.from(text.replace(/\n/g,'')).length;
-}
-function replyElementVisible(el,row,cache){
- if(!el)return false;
- if(cache.has(el))return cache.get(el);
- let visible=true;
- if(el.matches(COUNT_SKIP)||el.matches('.swiper-slide:not(.swiper-slide-active)'))visible=false;
- else{const cs=getComputedStyle(el);visible=cs.display!=='none'&&cs.visibility!=='hidden'&&cs.visibility!=='collapse'&&cs.opacity!=='0';}
- if(visible&&el!==row)visible=replyElementVisible(el.parentElement,row,cache);
- cache.set(el,visible);return visible;
-}
-function replyRenderedText(el,row,cache){
- let out='';
- const walk=n=>{
-  if(n.nodeType===3){out+=n.nodeValue||'';return;}
-  if(n.nodeType!==1||!replyElementVisible(n,row,cache))return;
-  if(n.matches('br')){out+='\n';return;}
-  const block=n.matches('p,div,li,pre,blockquote,h1,h2,h3,h4,h5,h6,tr,section,article');
-  if(block&&out&&!out.endsWith('\n'))out+='\n';
-  for(const c of n.childNodes)walk(c);
-  if(block&&out&&!out.endsWith('\n'))out+='\n';
- };
- walk(el);return out.trim();
-}
-function updateReplyCount(row){
- const old=replyHosts.get(row),body=row.querySelector(COUNT_BODY)||row,cache=new Map();
- const clear=()=>{if(old)old.removeAttribute(COUNT_ATTR);body.removeAttribute(COUNT_ATTR);replyHosts.delete(row);};
- if(!row.isConnected||!row.matches(COUNT_ROW)||!replyElementVisible(body,row,cache)){clear();return;}
- if(row.matches('[aria-busy="true"],[data-streaming="true"]')||row.querySelector('[aria-busy="true"],[data-streaming="true"],[data-testid="message-loading"]')){clear();return;}
- if([...body.querySelectorAll(COUNT_USER)].some(el=>replyElementVisible(el,row,cache))){clear();return;}
- const roots=[...body.querySelectorAll(COUNT_TEXT)].filter(el=>el.closest(COUNT_AI)&&!el.parentElement?.closest(COUNT_TEXT)&&replyElementVisible(el,row,cache));
- if(!roots.length){clear();return;}
- const count=replyStoryCount(roots.map(el=>replyRenderedText(el,row,cache)).join('\n'));
- if(!count){clear();return;}
- if(old&&old!==body)old.removeAttribute(COUNT_ATTR);
- const label=count.toLocaleString('ko-KR')+'자';
- if(body.getAttribute(COUNT_ATTR)!==label)body.setAttribute(COUNT_ATTR,label);
- replyHosts.set(row,body);
-}
-function flushReplyCounts(){
- replyTimer=0;
- for(const [row,body]of replyHosts)if(!row.isConnected||!row.matches(COUNT_ROW)){body.removeAttribute(COUNT_ATTR);replyHosts.delete(row);}
- for(const row of replyDirty)updateReplyCount(row);
- replyDirty.clear();
-}
-function queueReplyRows(node){
- const el=node?.nodeType===1?node:node?.parentElement;if(!el)return;
- const row=el.closest(COUNT_ROW);if(row)replyDirty.add(row);
- else el.querySelectorAll?.(COUNT_ROW).forEach(r=>replyDirty.add(r));
-}
-function scheduleReplyCounts(){if(!replyTimer)replyTimer=setTimeout(flushReplyCounts,450);}
-function syncReplyCounts(){
- if(!document.getElementById('zts-reply-count-style')){
-  const style=document.createElement('style');style.id='zts-reply-count-style';
-  style.textContent='[role="log"][aria-label="Chat messages"] [data-zts-reply-count]::after{content:attr(data-zts-reply-count)!important;display:block!important;align-self:flex-end!important;width:max-content!important;max-width:100%!important;margin:2px 12px 3px auto!important;font:400 10px/1.3 -apple-system,BlinkMacSystemFont,sans-serif!important;color:var(--kt-ai-name,#8a8a91)!important;letter-spacing:0!important;pointer-events:none!important;}';
-  document.documentElement.append(style);
- }
- document.querySelectorAll(COUNT_ROW).forEach(r=>replyDirty.add(r));scheduleReplyCounts();
- if(replyObserver)return;
- replyObserver=new MutationObserver(records=>{
-  let removed=false;
-  for(const r of records){
-   if(r.target.nodeType===1&&r.target.closest('style,script,#zeta-theme-studio,#zts-header-control'))continue;
-   queueReplyRows(r.target);for(const n of r.addedNodes)queueReplyRows(n);
-   if(r.removedNodes.length)removed=true;
-  }
-  if(replyDirty.size||removed&&replyHosts.size)scheduleReplyCounts();
- });
- replyObserver.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','style','hidden','inert','aria-hidden','aria-busy','data-streaming','data-key','data-index','data-zlm-ooc-empty','data-zlm-hidden','data-zm-hidden']});
 }
 
 // Native text ranges preserve React's DOM and exclude Markdown emphasis.
