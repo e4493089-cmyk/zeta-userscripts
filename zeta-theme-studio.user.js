@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · 테마 편집기
 // @namespace    zeta-theme-studio
-// @version      1.1.61
+// @version      1.1.62
 // @description  제타 안에서 프로필·말풍선·글씨·배경·업로드 폰트·프리셋을 편집하는 카카오톡 기반 통합 테마
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -11339,10 +11339,13 @@ function captureMode(){
 }
 function inChat(){return !!document.querySelector('[data-testid="chat-header-model"]')||!!document.querySelector(chat)||(!isFrame&&/^\/[^/]+\/rooms\/[^/]+\/?$/.test(location.pathname)&&frameElements().length>0);}
 function openPanel(){if(!shadow||!inChat()||captureMode()||frameElements().some(f=>frameCapture.get(f.contentWindow)))return;const p=shadow.getElementById('panel');p.hidden=false;shadow.getElementById('launcher').setAttribute('aria-expanded','true');render();updatePreview();connection();shadow.getElementById('close').focus();}
+function visibleStudioModel(){
+ return [...document.querySelectorAll('[data-testid="chat-header-model"]')].find(e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden')||null;
+}
 function dockButton(){
  const capturing=captureMode()||(!isFrame&&frameElements().some(f=>frameCapture.get(f.contentWindow)));
  if(isFrame&&capturing!==lastCapture){lastCapture=capturing;for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'capture',active:capturing},o);}
- const model=!capturing&&inChat()?document.querySelector('[data-testid="chat-header-model"]'):null;
+ const model=!capturing&&inChat()?visibleStudioModel():null;
  if(dockParent&&dockParent!==model?.parentElement){dockParent.removeAttribute('data-zts-model-actions');dockParent=null;}
  if(shadow){host.style.setProperty('display',inChat()&&!capturing?'block':'none','important');if(!inChat()||capturing){shadow.getElementById('panel').hidden=true;shadow.getElementById('launcher').setAttribute('aria-expanded','false');}}
  if(model){
@@ -11353,6 +11356,29 @@ function dockButton(){
  if(shadow)shadow.getElementById('launcher').hidden=capturing||!inChat()||!!model||frameElements().some(f=>frameDocked.get(f.contentWindow));
  return !!model;
 }
+// The site can replace root classes without inserting any DOM nodes.
+function restoreStudioClasses(){
+ if(!(isFrame?frameHasState:parentStateReady))return;
+ const classes=document.documentElement.classList;
+ if(classes.contains('zts-enabled')!==!!config.enabled)schedulePaint();
+ if(config.enabled&&!classes.contains('kt-chat-theme-active')&&document.querySelector('[data-testid="chat-header-model"]'))window.__ztsBaseRestoreTheme?.();
+}
+new MutationObserver(restoreStudioClasses).observe(document.documentElement,{attributes:true,attributeFilter:['class']});
+let dockFramePending=false;
+function refreshStudioDock(){
+ if(dockFramePending)return;
+ dockFramePending=true;
+ requestAnimationFrame(()=>{
+  dockFramePending=false;
+  const before=!!dock?.isConnected,now=dockButton();
+  if(isFrame&&frameHasState&&before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'ack',docked:now},o);
+ });
+}
+window.addEventListener('resize',refreshStudioDock);
+window.addEventListener('pageshow',()=>{restoreStudioClasses();refreshStudioDock();});
+new MutationObserver(records=>{
+ if(records.some(r=>r.target.matches('[data-testid="chat-header-model"]')||r.target.querySelector('[data-testid="chat-header-model"]')))refreshStudioDock();
+}).observe(document.documentElement,{attributes:true,subtree:true,attributeFilter:['hidden','aria-hidden']});
 if(isFrame){function ready(){dockButton();for(const origin of HOSTS)parent.postMessage({type:CHANNEL,action:'ready'},origin);}ready();window.addEventListener('pageshow',ready);let count=0;let timer=0;function retry(){ready();clearInterval(timer);if(frameHasState||document.hidden)return;count=0;timer=setInterval(()=>{if(frameHasState||document.hidden||++count>120){clearInterval(timer);timer=0;return;}ready();},250);}window.addEventListener('pageshow',retry);document.addEventListener('visibilitychange',()=>{if(!document.hidden)retry();});retry();let queued=false,lastChat=document.querySelector(chat);new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;const currentChat=document.querySelector(chat);if(currentChat!==lastChat){lastChat=currentChat;if(currentChat)ready();}if(!document.getElementById(STYLE)||renderedRoomAvatar&&!document.getElementById(ROOM_AVATAR_STYLE)||!document.documentElement.classList.contains('zts-enabled')&&config.enabled)schedulePaint();const before=!!dock?.isConnected;const now=dockButton();if(before!==now)for(const o of HOSTS)parent.postMessage({type:CHANNEL,action:'ack',docked:now},o);});}).observe(document.documentElement,{childList:true,subtree:true});return;}
 try{const saved=await readSaved();if(saved){config=sanitize(saved.config);assets=validateAssets(saved.assets);presets=sanitizePresets(saved.presets);}}catch{ /* Editor remains usable; saving reports the failure. */ }
 function node(tag,text,attributes={}){const el=document.createElement(tag);if(text!==null)el.textContent=text;for(const [k,v]of Object.entries(attributes))el.setAttribute(k,v);return el;}
