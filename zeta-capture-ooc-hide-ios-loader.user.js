@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         캡처 OOC 제거 · iOS 로더
 // @namespace    zeta-capture-ooc-hide-loader-ios
-// @version      1.0.1
+// @version      1.0.2
 // @description  최신 본체 자동 로더. 구형·신형 GM 통신 지원. 기존 일반판과 동시에 실행하지 마세요.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -28,7 +28,7 @@ const request=()=>new Promise((resolve,reject)=>{
  let done=false;const finish=(fn,v)=>{if(done)return;done=true;clearTimeout(timer);fn(v);};
  const timer=setTimeout(()=>finish(reject,Error('다운로드 시간 초과')),25000);
  const loaded=r=>{const s=r?.responseText||r?.response;if(Number(r?.status)>=200&&Number(r?.status)<300&&typeof s==='string')finish(resolve,s);else finish(reject,Error('HTTP '+r?.status));};
- try{const p=api({method:'GET',url:url+'?runtime='+Date.now(),responseType:'text',timeout:20000,onload:loaded,onerror:()=>finish(reject,Error('네트워크 오류')),ontimeout:()=>finish(reject,Error('시간 초과')),onabort:()=>finish(reject,Error('요청 중단'))});if(p&&typeof p.then==='function')p.then(loaded,e=>finish(reject,e));}catch(e){finish(reject,e);}
+ try{const p=api({method:'GET',url:url+'?runtime='+Date.now(),responseType:'text',timeout:20000,onload:loaded,onerror:()=>finish(reject,Error('네트워크 오류')),ontimeout:()=>finish(reject,Error('시간 초과')),onabort:()=>finish(reject,Error('요청 중단'))});if(p&&typeof p.then==='function')p.then(r=>{if(r&&typeof r.status!=="undefined")loaded(r);},e=>finish(reject,e));}catch(e){finish(reject,e);}
 });
 try{
  let code;try{code=await request();}catch(_){await new Promise(r=>setTimeout(r,600));code=await request();}
