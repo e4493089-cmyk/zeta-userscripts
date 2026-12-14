@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture User Mask
 // @namespace    zeta-capture-user-mask
-// @version      0.2.32
+// @version      0.2.33
 // @description  Zeta 캡처 모드/캡처 미리보기에서 {{user}} 실제 이름과 한국식 이름의 이름 부분을 글자 수만큼 ■로 가립니다. 네모 색은 원래 글자색을 따릅니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -587,6 +587,19 @@
     }
     return [...roots];
   }
+
+  document.addEventListener('zeta-ooc-restored', event => {
+    const root = event.target;
+    if (stopped || applying || !(root instanceof Element) || !getCaptureRoots().some(r=>r===root||r.contains(root))) return;
+    const pattern = maskPattern();
+    root.querySelectorAll('.'+MASK_CLASS).forEach(mask=>{
+      const original=mask.dataset.zetaCaptureOriginal;
+      if(original==null)return;
+      if(pattern)pattern.lastIndex=0;
+      if(!pattern||pattern.exec(original)?.[0]!==original)mask.replaceWith(document.createTextNode(original));
+    });
+    wrapMatchesInRoot(root,pattern);
+  },{signal:life.signal});
 
   function restoreMasks() {
     const masks = document.querySelectorAll(`.${MASK_CLASS}`);
