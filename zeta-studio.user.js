@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Studio · 제타 스튜디오 (Beta)
 // @namespace    zeta-studio-beta
-// @version      2.0.0-beta.15
+// @version      2.0.0-beta.16
 // @description  단일 설치 · 선택형 모듈 · 버전 캐시 · 업데이트 관리 (기존 개별 스크립트와 중복 실행 금지)
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -31,11 +31,12 @@ if(FRAME&&!HOSTS.includes(new URLSearchParams(location.hash.slice(1)).get('host'
 const lock='data-zeta-studio-beta';
 if(document.documentElement.hasAttribute(lock))return;
 document.documentElement.setAttribute(lock,'');
-const ROOT="https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/", FALLBACK={"schema":1,"release":"2.0.0-beta.15","modules":[{"id":"theme","name":"테마 · OOC 클립보드","path":"zeta-theme-studio.user.js","version":"1.1.51","sha":"e9eb386fa427ac5df0880072b4f6d1ec30476b3d","commit":"6a15c1ed429b9aae2a23215f3c90504f6b8423fe"},{"id":"search","name":"대화 검색","path":"zeta-chat-search.user.js","version":"0.3.15","sha":"24989d8d2fb4a57a34c24b10feafd38a69c5bff8","commit":"d8b3c066de16cf48c7954037d5ec70339ea47afc"},{"id":"mask","name":"캡처 이름 가리기","path":"zeta-capture-user-mask.user.js","version":"0.2.15","sha":"2f25508a5ab7d8110d1d68722fe23b0b01f30014","commit":"e6a0c298f62b37dd14d3db8975413d00942ce722"},{"id":"ooc","name":"캡처 OOC 가리기","path":"zeta-capture-ooc-hide.user.js","version":"0.1.15","sha":"e15d9fa6e453bb8fc326e087b82a9bda91fa3083","commit":"4d24857e296d77d473bd612f079c4d4c40c00f16"},{"id":"export","name":"전체 대화 내보내기","path":"zeta-full-chat-export.user.js","version":"0.3.24","sha":"1351aaafdbf91e55bb359b178df2fd04d6729029","commit":"b2cba8ae49e0118ab3b30ec3f1687d7a438005d6"},{"id":"fullscreen","name":"전체 화면","path":"zeta-fullscreen.user.js","version":"0.1.30","sha":"b8949370fb9718f41d426b1d071aed1c72223767","commit":"2dc0458e2ffcd8168452b1a0f0d41d166c4f6bf7"},{"id":"rooms","name":"룸매니저","path":"zeta-room-manager.user.js","version":"0.23.104","sha":"90868d144cba342e661486cf16b4e7fdfb0d3148","commit":"66d9b0650a5b7356f2b4cf5aaad9c589efc6c746","ios":{"path":"zeta-room-manager-ios.user.js","version":"0.20.106","sha":"4c73e2641ff695f05bc85aaf4a200c2fe9405daf","commit":"a552df6d7ba545d629abecdaa8e6d6a4c3a8f484"}}]}, PREFIX='zeta-studio:beta:';
+const ROOT="https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/", FALLBACK={"schema":1,"release":"2.0.0-beta.16","modules":[{"id":"theme","name":"테마 · OOC 클립보드","path":"zeta-theme-studio.user.js","version":"1.1.62","sha":"3102e496e19216b0eea76c707b2a5cc50685cf58","commit":"a7e22e20a54f19248c7f1965b9011ebca0beb54d"},{"id":"search","name":"대화 검색","path":"zeta-chat-search.user.js","version":"0.3.16","sha":"ca6f067cc95b17ec03864572af458512e263818b","commit":"a7e22e20a54f19248c7f1965b9011ebca0beb54d"},{"id":"mask","name":"캡처 이름 가리기","path":"zeta-capture-user-mask.user.js","version":"0.2.33","sha":"8a7179beda6ef8ba4563f3bc4834f8f754d22c96","commit":"a7e22e20a54f19248c7f1965b9011ebca0beb54d"},{"id":"ooc","name":"캡처 OOC 가리기","path":"zeta-capture-ooc-hide.user.js","version":"0.1.16","sha":"e81b1dcf0e7a6368e32e43d92f32e9ecbdf68f98","commit":"a7e22e20a54f19248c7f1965b9011ebca0beb54d"},{"id":"export","name":"전체 대화 내보내기","path":"zeta-full-chat-export.user.js","version":"0.3.28","sha":"4b65ce72c76e5454af96f0f2d3112df70810b8e7","commit":"a7e22e20a54f19248c7f1965b9011ebca0beb54d"},{"id":"fullscreen","name":"전체 화면","path":"zeta-fullscreen.user.js","version":"0.1.30","sha":"b8949370fb9718f41d426b1d071aed1c72223767","commit":"a7e22e20a54f19248c7f1965b9011ebca0beb54d"},{"id":"rooms","name":"룸매니저","path":"zeta-room-manager.user.js","version":"0.23.107","sha":"fe783a88b4d0d372a8bebf952bfc1a33a8cd3f8e","commit":"a7e22e20a54f19248c7f1965b9011ebca0beb54d","ios":{"path":"zeta-room-manager-ios.user.js","version":"0.20.109","sha":"6f02449a445f264e385349e6009e8d744df68d20","commit":"a7e22e20a54f19248c7f1965b9011ebca0beb54d"}}]}, PREFIX='zeta-studio:beta:';
 const known=Object.fromEntries(FALLBACK.modules.map(m=>[m.id,m]));
 const errors={}, active={}, running=new Set(),stops=new Map();
 const LIVE=new Set(['fullscreen','mask','ooc']);
 function atLeast(a,b){const v=s=>s.split('.').map(Number);const x=v(a),y=v(b);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i];}return true;}
+const lifecycleFloor={"mask":"0.2.15","ooc":"0.1.15","fullscreen":"0.1.30"};
 function moduleFor(m){return LIVE.has(m.id)&&!atLeast(m.version,known[m.id].version)?known[m.id]:m;}
 const isIOS=/iPhone|iPad|iPod/i.test(navigator.userAgent||'')||(/Mac/i.test(navigator.platform||'')&&navigator.maxTouchPoints>1);
 function deviceModule(m){return m.id==='rooms'&&isIOS?{...m,...m.ios,id:m.id}:m;}
@@ -45,12 +46,16 @@ const put=async(k,v)=>typeof GM_setValue==='function'?await GM_setValue(PREFIX+k
 async function fetchText(url){
  const options={method:'GET',url,responseType:'text',timeout:20000};
  const api=typeof GM_xmlhttpRequest==='function'?GM_xmlhttpRequest:typeof GM!=='undefined'&&typeof GM.xmlHttpRequest==='function'?x=>GM.xmlHttpRequest(x):null;
- if(!api){const r=await fetch(url,{cache:'no-store',credentials:'omit'});if(!r.ok)throw Error('HTTP '+r.status);return r.text();}
+ if(!api){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
+  try{const r=await fetch(url,{cache:'no-store',credentials:'omit',signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.text();}
+  finally{clearTimeout(timer);}
+ }
  return new Promise((resolve,reject)=>{
   let done=false;const finish=(fn,x)=>{if(done)return;done=true;clearTimeout(timer);fn(x);};
   const receive=r=>{const s=r?.responseText||r?.response;if(Number(r?.status)>=200&&Number(r?.status)<300&&typeof s==='string')finish(resolve,s);else finish(reject,Error('HTTP '+r?.status));};
   const timer=setTimeout(()=>finish(reject,Error('요청 시간 초과')),25000);
-  try{const p=api({...options,onload:receive,onerror:()=>finish(reject,Error('네트워크 오류')),ontimeout:()=>finish(reject,Error('시간 초과'))});if(p&&typeof p.then==='function')p.then(receive,e=>finish(reject,e));}catch(e){finish(reject,e);}
+  try{const p=api({...options,onload:receive,onerror:()=>finish(reject,Error('네트워크 오류')),ontimeout:()=>finish(reject,Error('시간 초과'))});if(p&&typeof p.then==='function')p.then(r=>{if(r&&typeof r.status!=="undefined")receive(r);},e=>finish(reject,e));}catch(e){finish(reject,e);}
  });
 }
 function validateManifest(x){
@@ -82,7 +87,7 @@ async function compile(m,source){
  if(m.id==='theme')source=source.replace('<small>제타 테마 스튜디오</small>','<small>제타 스튜디오 · Beta</small>');
  const code=source+'\n//# sourceURL='+ROOT+m.commit+'/'+m.path;
  if(LIVE.has(m.id)){
-  if(!source.includes('lifecycle.onStop(')||!atLeast(m.version,known[m.id].version))throw Error('실시간 전환 미지원 버전');
+  if(!source.includes('lifecycle.onStop(')||!atLeast(m.version,lifecycleFloor[m.id]))throw Error('실시간 전환 미지원 버전');
   return new Function('studioLifecycle',code);
  }
  const fn=new Function(code);
@@ -120,6 +125,9 @@ async function refresh(force=false){
   try{await put('manifest',{at:Date.now(),data});}catch(e){errors.manifest='업데이트 확인 완료 · 캐시 저장 실패: '+String(e);}
  }catch(e){errors.manifest='업데이트 확인 실패 · 이전 버전 유지: '+String(e);}
  return manifest;
+}
+async function loadSafely(entry){
+ try{await load(entry);}catch(e){errors[entry.id]='모듈 초기화 실패: '+String(e);}
 }
 async function load(entry){
  if(entry.id==='rooms'&&!TOP)return;
@@ -163,14 +171,14 @@ function reconcileLive(){
  reconcileQueue=reconcileQueue.catch(()=>{}).then(async()=>{
   for(const entry of manifest.modules){
    if(!LIVE.has(entry.id))continue;
-   if(cfg.enabled[entry.id]&&!running.has(entry.id))await load(entry);
+   if(cfg.enabled[entry.id]&&!running.has(entry.id))await loadSafely(entry);
    if(!cfg.enabled[entry.id]&&running.has(entry.id))stopModule(entry.id);
   }
  });
  return reconcileQueue;
 }
 await refresh();
-for(const m of manifest.modules)if(cfg.enabled[m.id])await load(m);
+for(const m of manifest.modules)if(cfg.enabled[m.id])await loadSafely(m);
 // GM storage is shared between host and chat frame. No page message can
 // modify settings. Only reconcile when a saved preference actually changes.
 let lastLive=JSON.stringify([...LIVE].map(id=>!!cfg.enabled[id])),readingLive=false;
