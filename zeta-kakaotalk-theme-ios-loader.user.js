@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA KakaoTalk Theme · iOS 로더
 // @namespace    zeta-kakaotalk-theme-ios-loader
-// @version      1.0.3
+// @version      1.0.4
 // @description  iOS Userscripts / Stay 호환용 로더. 기존 KakaoTalk Theme와 동시에 사용하지 마세요.
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -28,7 +28,7 @@
       const watchdog=setTimeout(()=>finish(reject,new Error('요청 시간 초과')),25000);
       const finish=(fn,value)=>{if(done)return;done=true;clearTimeout(watchdog);fn(value);};
       const opts={...details,onload:r=>finish(resolve,r),onerror:e=>finish(reject,e),ontimeout:()=>finish(reject,new Error('시간 초과')),onabort:()=>finish(reject,new Error('요청 중단'))};
-      try {const result=api(opts);if(result&&typeof result.then==='function')result.then(r=>finish(resolve,r),e=>finish(reject,e));}
+      try {const result=api(opts);if(result&&typeof result.then==='function')result.then(r=>{if(r&&typeof r.status!=="undefined")finish(resolve,r);},e=>finish(reject,e));}
       catch(e){finish(reject,e);}
     });
   }
