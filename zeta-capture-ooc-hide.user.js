@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture OOC Hide
 // @namespace    zeta-capture-ooc-hide
-// @version      0.1.15
+// @version      0.1.16
 // @description  Zeta 캡처 미리보기에서 내 말풍선과 내레이터의 OOC: 구문을 인식해 골라 제거합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -206,9 +206,19 @@
     }
   }
 
+  // Hash the underlying text without modifying the visible mask or range offsets.
+  function selectionText(root) {
+    if (root.nodeType === 8) return '';
+    if (root.nodeType === 3) return root.nodeValue || '';
+    if (root.classList?.contains('zeta-capture-user-mask') && root.dataset.zetaCaptureOriginal != null)
+      return root.dataset.zetaCaptureOriginal;
+    if (!root.querySelector?.('.zeta-capture-user-mask')) return root.textContent || '';
+    return Array.from(root.childNodes, selectionText).join('');
+  }
+
   function candidateKey(root, text) {
     const bubble = root.closest('[data-sentry-component="ChatBubbleContainer"], .message-context-menu-trigger') || root;
-    return `${shortHash(normalizeText(bubble.textContent))}:${shortHash(normalizeText(text))}`;
+    return `${shortHash(normalizeText(selectionText(bubble)))}:${shortHash(normalizeText(text))}`;
   }
 
   function findOocRanges(text) {
@@ -291,7 +301,7 @@
       if (!text || !isPureOocText(text)) return;
 
       narrator.classList.add(CANDIDATE_CLASS, NARRATOR_WHOLE);
-      narrator.dataset.zetaOocKey = candidateKey(narrator, text);
+      narrator.dataset.zetaOocKey = candidateKey(narrator, selectionText(chat));
       narrator.dataset.zetaOocWhole = 'narrator';
       if (selectedKeys.has(narrator.dataset.zetaOocKey)) narrator.classList.add(SELECTED_CLASS);
     });
@@ -305,7 +315,7 @@
       const text = normalizeText(block.textContent);
       if (!text || !isPureOocText(text)) return;
       block.classList.add(CANDIDATE_CLASS);
-      block.dataset.zetaOocKey = candidateKey(chat, text);
+      block.dataset.zetaOocKey = candidateKey(chat, selectionText(block));
       block.dataset.zetaOocWhole = '1';
       if (selectedKeys.has(block.dataset.zetaOocKey)) block.classList.add(SELECTED_CLASS);
     });
@@ -369,10 +379,11 @@
         const range = document.createRange();
         range.setStart(startPos.node, startPos.offset);
         range.setEnd(endPos.node, endPos.offset);
+        const key = candidateKey(chat,chat.querySelector('.zeta-capture-user-mask')?selectionText(range.cloneContents()):raw);
         const frag = range.extractContents();
         const span = document.createElement('span');
         span.className = `${CANDIDATE_CLASS} ${WRAPPED_CLASS}`;
-        span.dataset.zetaOocKey = candidateKey(chat, raw);
+        span.dataset.zetaOocKey = key;
         if (selectedKeys.has(span.dataset.zetaOocKey)) span.classList.add(SELECTED_CLASS);
         span.appendChild(frag);
         range.insertNode(span);
@@ -493,12 +504,15 @@
   }
 
   function restoreDetached() {
+    const restored=new Set();
     while (detached.length) {
       const record = detached.pop();
       if (!record.marker?.parentNode) continue;
       for (const node of record.nodes) record.marker.parentNode.insertBefore(node, record.marker);
+      restored.add(record.marker.parentNode);
       record.marker.remove();
     }
+    for(const parent of restored)parent.dispatchEvent(new Event("zeta-ooc-restored",{bubbles:true}));
     if (previewRoot) previewRoot.querySelectorAll(`.${COMPACT_CLASS}`).forEach(el => el.classList.remove(COMPACT_CLASS));
   }
 
