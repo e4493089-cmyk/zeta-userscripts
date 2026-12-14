@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ZETA Theme Studio · iOS 로더
 // @namespace    zeta-theme-studio-ios-loader
-// @version      1.0.4
+// @version      1.0.5
 // @description  iOS Userscripts / Stay 호환용 로더. 기존 Theme Studio와 동시에 사용하지 마세요.
 // @match        https://zeta-ai.io/*
 // @match        https://www.zeta-ai.io/*
@@ -28,7 +28,7 @@
       const watchdog=setTimeout(()=>finish(reject,new Error('요청 시간 초과')),25000);
       const finish=(fn,value)=>{if(done)return;done=true;clearTimeout(watchdog);fn(value);};
       const opts={...details,onload:r=>finish(resolve,r),onerror:e=>finish(reject,e),ontimeout:()=>finish(reject,new Error('시간 초과')),onabort:()=>finish(reject,new Error('요청 중단'))};
-      try {const result=api(opts);if(result&&typeof result.then==='function')result.then(r=>finish(resolve,r),e=>finish(reject,e));}
+      try {const result=api(opts);if(result&&typeof result.then==='function')result.then(r=>{if(r&&typeof r.status!=="undefined")finish(resolve,r);},e=>finish(reject,e));}
       catch(e){finish(reject,e);}
     });
   }
@@ -43,18 +43,34 @@
     if(attempt<60)setTimeout(()=>rememberWhenReady(source,attempt+1),500);
   }
   try {
+    async function direct(){
+      const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),15000);
+      try{
+        const r=await fetch(details.url,{cache:'no-store',credentials:'omit',signal:ctrl.signal});
+        return {status:r.status,responseText:await r.text()};
+      }finally{clearTimeout(timer);}
+    }
     async function download(){
-    if(typeof GM_xmlhttpRequest==='function')return await request(opts=>GM_xmlhttpRequest(opts));
-    else if(typeof GM!=='undefined'&&typeof GM.xmlHttpRequest==='function')return await request(opts=>GM.xmlHttpRequest(opts));
-    else {const r=await fetch(details.url,{cache:'no-store',credentials:'omit'});return {status:r.status,responseText:await r.text()};}
+      const routes=[];
+      if(typeof GM_xmlhttpRequest==='function')routes.push(()=>request(opts=>GM_xmlhttpRequest(opts)));
+      if(typeof GM!=='undefined'&&typeof GM.xmlHttpRequest==='function')routes.push(()=>request(opts=>GM.xmlHttpRequest(opts)));
+      routes.push(direct);
+      if(routes.length===1)routes.push(direct);
+      let last;
+      for(const route of routes){
+        try{
+          const response=await route(),status=Number(response?.status);
+          const code=response?.responseText||response?.response;
+          if(!(status>=200&&status<300)||!validSource(code))throw Error('테마 코드 응답 확인 실패');
+          new Function(code);
+          return code;
+        }catch(e){last=e;}
+      }
+      throw last;
     }
     let source,usingCache=false;
     try{
-      let response;
-      try{response=await download();if(Number(response?.status)<200||Number(response?.status)>=300)throw Error('HTTP');}catch(_){await new Promise(r=>setTimeout(r,600));response=await download();}
-      source=response.responseText||response.response;
-      if(Number(response.status)<200||Number(response.status)>=300||!Number(response.status)||!validSource(source))throw Error('테마 코드 응답 확인 실패');
-      new Function(source);
+      source=await download();
     }catch(downloadError){
       source=await cachedSource().catch(()=>null);if(!validSource(source))throw downloadError;
       usingCache=true;
