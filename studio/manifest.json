@@ -1,14 +1,14 @@
 {
   "schema": 1,
-  "release": "2.0.0-beta.16",
+  "release": "2.0.0-beta.17",
   "modules": [
     {
       "id": "theme",
       "name": "테마 · OOC 클립보드",
       "path": "zeta-theme-studio.user.js",
-      "version": "1.1.62",
-      "sha": "3102e496e19216b0eea76c707b2a5cc50685cf58",
-      "commit": "a7e22e20a54f19248c7f1965b9011ebca0beb54d"
+      "version": "1.1.63",
+      "sha": "cde7a3ced8407227a6a7a4e9b04b383ba35bd47a",
+      "commit": "d7e93feed6c0869d679fed8fb87770191b1d40ab"
     },
     {
       "id": "search",
