@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "2.0.0-beta.18",
+  "release": "2.0.0-beta.19",
   "modules": [
     {
       "id": "theme",
@@ -54,14 +54,14 @@
       "id": "rooms",
       "name": "룸매니저",
       "path": "zeta-room-manager.user.js",
-      "version": "0.23.107",
-      "sha": "fe783a88b4d0d372a8bebf952bfc1a33a8cd3f8e",
-      "commit": "a7e22e20a54f19248c7f1965b9011ebca0beb54d",
+      "version": "0.23.108",
+      "sha": "2b7322c1e3f0ca223294b859dc7ff1264b52eaf2",
+      "commit": "b70cd42f8baef1da5212d05b7e7eb574ec3630af",
       "ios": {
         "path": "zeta-room-manager-ios.user.js",
-        "version": "0.20.109",
-        "sha": "6f02449a445f264e385349e6009e8d744df68d20",
-        "commit": "a7e22e20a54f19248c7f1965b9011ebca0beb54d"
+        "version": "0.20.110",
+        "sha": "e33b188727502282e3049a32834636b6543728e3",
+        "commit": "8661a9c6104f952abfb1e341c51eb6a12f7958c2"
       }
     }
   ]
