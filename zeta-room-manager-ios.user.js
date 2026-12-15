@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Room Manager (iOS)
 // @namespace    zeta-room-manager-ios
-// @version      0.20.109
+// @version      0.20.110
 // @description  iOS/Stay용. 별명과 플롯명·캐릭터명·제작자명 검색, 화면/네이티브 로드 데이터 기반 수동 전체 수집.
 // @match        https://zeta-ai.io/*
 // @noframes
@@ -15,7 +15,7 @@
   'use strict';
   if (window.top !== window.self) return;
 
-  const SCRIPT_VERSION = '0.20.106';
+  const SCRIPT_VERSION = '0.20.110';
   window.__zrmRoomManagerVersion = SCRIPT_VERSION;
   window.__zrmRoomManagerIosVersion = SCRIPT_VERSION;
 
@@ -5617,10 +5617,17 @@
     window.addEventListener('popstate', notifyRouteChange);
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
-  } else {
-    start();
+  function bootRoomManager(){
+    const mark="data-zeta-studio-rooms-state",root=document.documentElement;
+    const managed=root.getAttribute(mark)==="starting";
+    start().then(()=>{
+      if(managed)root.setAttribute(mark,window.__zrmPassiveNativeCaptureVersion===SCRIPT_VERSION&&document.getElementById(STYLE_ID)?"ready":"incomplete");
+    }).catch(error=>{
+      if(managed)root.setAttribute(mark,"error");
+      console.error("[Room Manager] initialization failed",error);
+    });
   }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",bootRoomManager,{once:true});
+  else bootRoomManager();
 })();
 
