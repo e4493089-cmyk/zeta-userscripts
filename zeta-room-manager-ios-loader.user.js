@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         Room Manager · iOS 로더
 // @namespace    zeta-room-manager-ios-loader-ios
-// @version      1.0.3
-// @description  페이지 실행 환경을 유지하는 의존성 로더. 본체 버전 0.20.109 기존 일반판과 동시에 실행하지 마세요.
+// @version      1.0.4
+// @description  페이지 실행 환경을 유지하는 의존성 로더. 본체 버전 0.20.110 기존 일반판과 동시에 실행하지 마세요.
 // @match        https://zeta-ai.io/*
 // @noframes
 // @run-at       document-idle
 // @inject-into  page
 // @grant        none
-// @require      https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/09af35c0abd708ebd5754cc19b469c700fe9a2aa/zeta-room-manager-ios.user.js
+// @require      https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/8661a9c6104f952abfb1e341c51eb6a12f7958c2/zeta-room-manager-ios.user.js
 // @updateURL    https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-room-manager-ios-loader.user.js
 // @downloadURL  https://raw.githubusercontent.com/e4493089-cmyk/zeta-userscripts/main/zeta-room-manager-ios-loader.user.js
 // ==/UserScript==
