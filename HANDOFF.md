@@ -34,6 +34,11 @@
     - 권장 — 문서 전체 `characterData` 감시는 채팅 스트리밍 부하가 크므로, 캡처 진입(캡처 버튼 클릭 등) 후 1–2초 동안만 짧게 재확인하는 방식을 권장
   - 참고 (스크립트 결함으로 보지 않음) — Chrome 에뮬레이션에서 큰 드래그 직후 약 0.2초 안의 탭은 click이 발생하지 않았고 2초 뒤에는 정상. 같은 조건의 빈 페이지에서는 재현되지 않아 원인 미확정. 실제 기기에서 드래그 직후 바로 접기 버튼을 눌러 확인 필요
   - 미확인 — 실제 iOS Safari·Userscripts 앱과 Android에서의 드래그·접기, 노치·홈 인디케이터 영역과의 겹침, 실제 Zeta 미리보기의 하단 UI와 독 기본 위치 겹침, 실제 대화방 전환 시 헤더가 늦게 그려지는 방식, 데스크톱 클래식 스크롤바 환경에서 접힌 독이 스크롤바에 가리는지(`innerWidth` 사용, 테스트 환경은 오버레이 스크롤바라 판단 불가)
+  - 추가 근거 (Claude, 같은 날) — 이 저장소 다른 스크립트의 선택자로 실제 미리보기 구조를 대조함
+    - 카카오톡 테마(7949행 부근)는 미리보기 헤더를 `CapturePreview > :is(header, div:has(> header), div.flex.flex-row.justify-between:has(h3):has(button))`로 잡고, scene-web에서는 sentry 속성 없이 `div.absolute.inset-0:has([data-capture-page="true"])`로 잡음. 헤더가 div로 감싸이는 구조와 `<header>` 없는 h3 헤더 구조가 실제로 있다는 뜻
+    - 그래서 위의 “대체 탐지 경로의 루트가 메시지 목록을 포함하지 않음” 문제는 scene-web에서 실제로 생길 가능성이 높음. h3 헤더 구조에서는 `getPreview()`의 대체 경로가 `header,[role="toolbar"]`만 찾으므로 아예 감지하지 못함
+    - OOC Hide는 한국어 라벨을 `이미지 저장`/`이미지 공유`로 찾지만, 이름 가리기(`zeta-capture-user-mask.user.js` 37행)는 `캡처 이미지 저장`/`캡처 이미지 공유`와 `data-testid="capture-preview-save|share"`를 씀. OOC 쪽 라벨은 실제와 다를 가능성이 있음
+    - 권장 — 이름 가리기의 `SAVE`·`PREVIEW` 선택자(`[data-capture-page]`, `[data-testid="capture-preview"]`, `div.absolute.inset-0:has(> header …)` 포함)를 OOC Hide와 공유하고, 루트는 `[data-capture-page]`나 메시지 영역을 포함하는 조상으로 정할 것
 - Codex 후속 조치 — 검토 결과를 확인한 뒤 필요한 수정과 검증 결과를 기록한다.
 
 ## 기록 방법
