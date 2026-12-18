@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Capture OOC Hide
 // @namespace    zeta-capture-ooc-hide
-// @version      0.1.16
+// @version      0.1.17
 // @description  Zeta 캡처 미리보기에서 내 말풍선과 내레이터의 OOC: 구문을 인식해 골라 제거합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -52,8 +52,23 @@
     return (h >>> 0).toString(36);
   }
 
+  const previewSelector = '[data-sentry-component="CapturePreview"]';
+  const actionSelector = 'button:is([aria-label="Save captured image"],[aria-label="Share captured image"],[aria-label="이미지 저장"],[aria-label="이미지 공유"])';
   function getPreview() {
-    return document.querySelector(':is([data-sentry-component="CapturePreview"], section:has(> header button[aria-label="Save captured image"]))');
+    const root = document.querySelector(previewSelector);
+    if (root) return root;
+    for (const button of document.querySelectorAll(actionSelector)) {
+      const header = button.closest('header,[role="toolbar"]');
+      if (!header) continue;
+      if (!button.getAttribute('aria-label').endsWith('captured image') &&
+          !header.textContent.includes('대화 캡처')) continue;
+      return header.closest('section,[role="dialog"]') || header.parentElement;
+    }
+    for (const header of document.querySelectorAll('header,[role="toolbar"]')) {
+      if (header.textContent.trim() === '대화 캡처' && header.querySelectorAll('button').length >= 2)
+        return header.closest('section,[role="dialog"]') || header.parentElement;
+    }
+    return null;
   }
 
   function inCurrentPreview(node) {
@@ -72,17 +87,17 @@
         z-index: 20 !important;
         pointer-events: auto !important;
         flex: 0 0 auto !important;
-        height: 28px !important;
+        height: 42px !important;
         min-width: 38px !important;
         margin: 0 !important;
         padding: 0 8px !important;
         border: 1px solid var(--kt-line, rgba(38,52,60,.10)) !important;
-        border-radius: 9px !important;
+        border-radius: 22px !important;
         background: var(--kt-soft, #F1F3F4) !important;
         color: var(--kt-sub, #53636C) !important;
         box-shadow: none !important;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
-        font-size: 11px !important;
+        font-size: 13px !important;
         font-weight: 800 !important;
         line-height: 1 !important;
         letter-spacing: -.02em !important;
@@ -131,62 +146,79 @@
         padding-top: 0 !important;
       }
 
-      @media (max-width: 640px) {
-        #${CONTROL_ID} {
-          height: 28px !important;
-          min-width: 36px !important;
-          padding: 0 7px !important;
-          margin: 0 !important;
-          border-radius: 8px !important;
-          font-size: 10px !important;
-        }
-      }
+
     `;
     (document.head || document.documentElement).appendChild(style);
   }
 
-  function findHeader(preview) {
-    if (!(preview instanceof Element)) return null;
-    return preview.querySelector(':scope > header') || preview.querySelector('header');
+  let dock = null;
+  let position = null;
+  let folded = false;
+
+  function placeDock() {
+    if (!dock) return;
+    const x = innerWidth - dock.offsetWidth;
+    const y = innerHeight - dock.offsetHeight;
+    dock.style.left = folded ? Math.max(0,x)+'px' :
+      position ? Math.max(0,Math.min(x,position.x))+'px' : 'auto';
+    dock.style.top = position ? Math.max(0,Math.min(y,position.y))+'px' : 'auto';
   }
 
   function ensureControl() {
-    if (!previewRoot) return null;
-    let control = document.getElementById(CONTROL_ID);
-    if (!control) {
-      control = document.createElement('button');
-      control.id = CONTROL_ID;
-      control.type = 'button';
-      control.setAttribute('aria-label', '캡처에서 OOC 정리');
-      control.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation();
+    if (!previewRoot) return;
+    if (dock?.isConnected) return;
+    dock = document.createElement('div');
+    dock.setAttribute('data-html2canvas-ignore','true');
+    dock.style.cssText = 'position:fixed;right:calc(14px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));width:max-content;height:max-content;display:flex;align-items:center;z-index:2147483647;background:#f6f8fa;color:#354251;border-radius:22px;box-shadow:0 2px 12px #18233135;touch-action:none;user-select:none;-webkit-user-select:none';
+    const control = document.createElement('button');
+    const toggle = document.createElement('button');
+    control.type = toggle.type = 'button';
+    control.id = CONTROL_ID;
+    toggle.style.cssText = 'all:unset;display:grid;place-items:center;width:36px;height:42px;font:20px sans-serif;cursor:pointer;color:#354251';
+    dock.append(control,toggle);
+    document.body.appendChild(dock);
+    function render() {
+      control.style.setProperty('display',folded ? 'none' : 'block','important');
+      toggle.textContent = folded ? '‹' : '›';
+      toggle.title = folded ? 'OOC 버튼 펼치기' : 'OOC 버튼 접기';
+      toggle.setAttribute('aria-label',toggle.title);
+      dock.style.borderRadius = folded ? '22px 0 0 22px' : '22px';
+      placeDock();
+    }
+    let drag = null;
+    let moved = false;
+    dock.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      moved = false;
+      const rect = dock.getBoundingClientRect();
+      drag = {id:e.pointerId,x:e.clientX,y:e.clientY,left:rect.left,top:rect.top};
+      e.target.setPointerCapture(e.pointerId);
+    });
+    dock.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
+      if (!moved && Math.hypot(dx,dy)<6) return;
+      moved = true;
+      position = {x:folded ? (position?.x ?? innerWidth-135) : drag.left+dx,y:drag.top+dy};
+      placeDock();
+    });
+    dock.addEventListener('lostpointercapture', e => {
+      if (drag?.id === e.pointerId) drag = null;
+    });
+    dock.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (moved && e.detail) return;
+      if (e.target === toggle) {
+        folded = !folded;
+        render();
+      } else if (e.target === control) {
         if (editing) applySelection();
         else enterEditing();
-      }, true);
-    }
-
-    const header = findHeader(previewRoot);
-    if (header) {
-      // 원래 좌측 X(Go back)는 절대 이동/대체하지 않는다.
-      // 캡처 미리보기 우측의 다운로드/공유 버튼 그룹 안에 OOC 버튼을 넣는다.
-      const nav = header.querySelector(':scope > nav') || header.querySelector('nav');
-      const saveButton = nav?.querySelector('button[aria-label="Save captured image"]');
-      const shareButton = nav?.querySelector('button[aria-label="Share captured image"]');
-      const rightGroup = saveButton?.parentElement || shareButton?.parentElement || null;
-
-      if (rightGroup instanceof Element) {
-        if (control.parentElement !== rightGroup || control.nextElementSibling !== (saveButton || shareButton)) {
-          rightGroup.insertBefore(control, saveButton || shareButton || rightGroup.firstChild);
-        }
-      } else if (nav instanceof Element) {
-        // 구조가 바뀌어도 X 앞에는 넣지 않고 우측 끝에만 추가한다.
-        if (control.parentElement !== nav) nav.appendChild(control);
       }
-    }
+    });
     updateControl();
-    return control;
+    render();
   }
 
   function updateControl() {
@@ -196,14 +228,15 @@
     control.dataset.editing = editing ? '1' : '0';
     control.dataset.applied = !editing && count ? '1' : '0';
     if (editing) {
-      const label = count ? `완료 ${count}` : '완료';
+      const label = count ? `적용 ${count}` : '적용';
       if (control.textContent !== label) control.textContent = label;
       control.title = '선택한 OOC를 캡처에서 제거';
     } else {
-      const label = count ? `OOC ${count}` : 'OOC';
+      const label = count ? `OOC ${count}` : 'OOC 제거';
       if (control.textContent !== label) control.textContent = label;
       control.title = count ? `OOC ${count}개 제거됨 · 눌러서 수정` : '캡처에서 지울 OOC 고르기';
     }
+    placeDock();
   }
 
   // Hash the underlying text without modifying the visible mask or range offsets.
@@ -602,8 +635,9 @@
   function endPreview() {
     restoreDetached();
     if (previewRoot) clearCandidateMarks(previewRoot);
-    const control = document.getElementById(CONTROL_ID);
-    if (control) control.remove();
+    dock?.remove();
+    dock = null;
+    folded = false;
     selectedKeys.clear();
     editing = false;
     document.documentElement.classList.remove(ROOT_CLASS, EDITING_CLASS);
@@ -649,7 +683,7 @@
       const nodes = [...record.addedNodes, ...record.removedNodes];
       return !nodes.length || !nodes.every(node => node instanceof Element && node.id === CONTROL_ID);
     });
-    const selector = ':is([data-sentry-component="CapturePreview"], section:has(> header button[aria-label="Save captured image"]))';
+    const selector = previewSelector + ',' + actionSelector + ',header,[role="toolbar"]';
 
     if (previewRoot) {
       return records.some(record => {
@@ -662,6 +696,8 @@
     }
 
     return records.some(record =>
+      (record.target instanceof Element && record.target.closest('header,[role="toolbar"]')?.textContent.includes('대화 캡처')) ||
+      (record.type === 'attributes' && record.target.matches(selector)) ||
       [...record.addedNodes].some(node =>
         node instanceof Element &&
         (node.matches(selector) || node.querySelector(selector))
@@ -680,9 +716,11 @@
     // 캡처 미리보기가 닫혀 있을 때는 일반 채팅 DOM 변화는 무시한다.
     observer.observe(document.documentElement, {
       childList: true,
+      attributeFilter: ['aria-label','data-sentry-component'],
       subtree: true
     });
 
+    window.addEventListener('resize', placeDock, {signal:life.signal});
     window.addEventListener('pageshow', schedule, {capture:true,signal:life.signal});
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) schedule();
