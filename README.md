@@ -22,7 +22,7 @@
 
 ## ZeroBook
 
-장기기억·자동 요약·기억 주입 도구는 별도 저장소에서 관리합니다. [ZeroBook](https://github.com/e4493089-cmyk/zeta-memory-userscript/blob/main/README.md)
+장기기억·자동 요약·기억 주입 도구는 별도 저장소에서 관리합니다. [ZeroBook](https://github.com/e4493089-cmyk/zeta-zerobook/blob/main/README.md)
 
 ## 설치 및 가이드
 
