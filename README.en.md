@@ -22,7 +22,7 @@ Unofficial browser tools for Zeta web: themes, capture privacy, chat search/expo
 
 ## ZeroBook
 
-Long-term memory, summarization and memory injection are maintained in a separate repository. [ZeroBook](https://github.com/e4493089-cmyk/zeta-memory-userscript/blob/main/README.en.md)
+Long-term memory, summarization and memory injection are maintained in a separate repository. [ZeroBook](https://github.com/e4493089-cmyk/zeta-zerobook/blob/main/README.en.md)
 
 ## Installation and guide
 
