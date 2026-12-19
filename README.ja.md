@@ -22,7 +22,7 @@ Zeta Web のテーマ、キャプチャ、会話検索・保存、ルーム管�
 
 ## ZeroBook
 
-長期記憶・要約・記憶注入ツールは別リポジトリで管理しています。 [ZeroBook](https://github.com/e4493089-cmyk/zeta-memory-userscript/blob/main/README.ja.md)
+長期記憶・要約・記憶注入ツールは別リポジトリで管理しています。 [ZeroBook](https://github.com/e4493089-cmyk/zeta-zerobook/blob/main/README.ja.md)
 
 ## 導入・ガイド
 
