@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Fullscreen
 // @namespace    zeta-fullscreen
-// @version      0.1.31
+// @version      0.1.32
 // @description  스냅샷 버튼이 있으면 바로 위에, 없으면 실제 액션 버튼 자리와 같은 채팅 영역 왼쪽 아래에 전체화면 버튼을 표시합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -81,7 +81,7 @@
     button.className = className || 'relative flex size-8 shrink-0 flex-row items-center justify-center rounded-full outline-hidden';
     button.setAttribute('aria-label', '전체화면 전환');
     button.setAttribute('title', '전체화면 전환');
-    button.style.position = 'absolute';
+    button.style.position = 'fixed';
     button.style.margin = '0';
     button.style.width = '32px';
     button.style.height = '32px';
@@ -92,7 +92,7 @@
     button.style.color = '#53636C';
     button.style.border = '1px solid #E0E6E9';
     button.style.boxShadow = '0 1px 3px rgba(45,61,71,.08)';
-    button.style.zIndex = '20';
+    button.style.zIndex = '30';
     button.innerHTML = fullscreenIcon;
 
     button.addEventListener('click', (event) => {
@@ -104,11 +104,43 @@
     return button;
   }
 
+  // 버튼은 body에 fixed로 두고 기준 요소(스냅샷 패널 / 빈 패널 자리)의 화면 좌표를 따라가게 한다.
+  // 패널 안에 absolute로 넣으면, 패널이 가로 스크롤(overflow-x:auto) 행이거나 overflow가 잘린 모바일 화면에서
+  // 패널 바깥 위쪽에 놓인 버튼이 통째로 잘려 보이지 않거나, 입력창 뒤로 가려졌다.
+  const BUTTON_SIZE = 32;
+  let positionTimer = 0;
+
+  function placeButton() {
+    const button = document.getElementById(BUTTON_ID);
+    const anchor = button && button.zetaAnchor;
+    if (!button) { clearInterval(positionTimer); positionTimer = 0; return; }
+    if (!anchor || !anchor.isConnected) { button.style.visibility = 'hidden'; return; }
+    const rect = anchor.getBoundingClientRect();
+    if (!rect.width && !rect.height) { button.style.visibility = 'hidden'; return; }
+    const panel = button.dataset.zetaFullscreenMount === 'panel';
+    const left = panel ? rect.left : rect.left + 8;
+    const top = panel ? rect.top - 6 - BUTTON_SIZE : rect.bottom - 12 - BUTTON_SIZE;
+    button.style.left = Math.round(left) + 'px';
+    button.style.top = Math.round(top) + 'px';
+    button.style.bottom = 'auto';
+    button.style.visibility = '';
+  }
+
+  function attachButton(button, anchor) {
+    button.zetaAnchor = anchor;
+    button.style.left = '0';
+    button.style.top = '0';
+    button.style.bottom = 'auto';
+    (document.body || document.documentElement).appendChild(button);
+    placeButton();
+    if (!positionTimer) positionTimer = setInterval(placeButton, 200);
+  }
+
   function mountOnPanel(panel) {
     if (!panel) return false;
 
     const existing = document.getElementById(BUTTON_ID);
-    if (existing && panel.contains(existing) && existing.dataset.zetaFullscreenMount === 'panel') return true;
+    if (existing && existing.zetaAnchor === panel && existing.dataset.zetaFullscreenMount === 'panel') return true;
     existing?.remove();
 
     const nativeButton = panel.querySelector('button');
@@ -116,10 +148,7 @@
 
     const button = createButton(nativeButton.className);
     button.dataset.zetaFullscreenMount = 'panel';
-    button.style.left = '0';
-    button.style.top = 'auto';
-    button.style.bottom = 'calc(100% + 6px)';
-    panel.appendChild(button);
+    attachButton(button, panel);
     return true;
   }
 
@@ -134,18 +163,14 @@
     if (!slot) return false;
 
     const existing = document.getElementById(BUTTON_ID);
-    if (existing && existing.parentElement === slot && existing.dataset.zetaFullscreenMount === 'empty-panel-slot') {
+    if (existing && existing.zetaAnchor === slot && existing.dataset.zetaFullscreenMount === 'empty-panel-slot') {
       return true;
     }
     existing?.remove();
 
     const button = createButton();
     button.dataset.zetaFullscreenMount = 'empty-panel-slot';
-    button.style.left = '8px';
-    button.style.top = 'auto';
-    button.style.bottom = '12px';
-    button.style.zIndex = '10';
-    slot.appendChild(button);
+    attachButton(button, slot);
     return true;
   }
 
@@ -286,6 +311,7 @@
       life.abort();
       clearInterval(routeTimer);
       clearTimeout(retryTimer);
+      clearInterval(positionTimer);
       anchorObserver?.disconnect();
       editObserver?.disconnect();
       document.getElementById(BUTTON_ID)?.remove();
