@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zeta Fullscreen
 // @namespace    zeta-fullscreen
-// @version      0.1.30
+// @version      0.1.31
 // @description  스냅샷 버튼이 있으면 바로 위에, 없으면 실제 액션 버튼 자리와 같은 채팅 영역 왼쪽 아래에 전체화면 버튼을 표시합니다.
 // @match        https://zeta-ai.io/*
 // @match        https://frame.pingpong.ai/v*/index.html
@@ -39,7 +39,26 @@
         stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>`;
 
+  const TOGGLE_MESSAGE = 'zeta-fullscreen-toggle';
+
+  // 채팅 화면은 frame.pingpong.ai iframe 안에 있고, 이 iframe에는 allow="fullscreen"이 없다.
+  // 그래서 iframe 안에서 requestFullscreen을 부르면 권한 정책에 막혀 아무 일도 일어나지 않는다.
+  // 이 경우 클릭을 zeta-ai.io 본 문서로 전달해 거기서 전체화면을 켠다.
+  // (iframe 안의 클릭 활성화는 부모 문서에도 전파되므로 부모에서 호출할 수 있다.)
+  if (!inChatFrame) {
+    window.addEventListener('message', (event) => {
+      if (stopped || event.origin !== 'https://frame.pingpong.ai') return;
+      if (!event.data || event.data.type !== TOGGLE_MESSAGE) return;
+      const fromChatFrame = [...document.querySelectorAll('iframe')].some(frame => frame.contentWindow === event.source);
+      if (fromChatFrame) toggleFullscreen();
+    }, { signal: life.signal });
+  }
+
   async function toggleFullscreen() {
+    if (inChatFrame && !document.fullscreenEnabled && !document.webkitFullscreenEnabled) {
+      try { window.parent.postMessage({ type: TOGGLE_MESSAGE }, 'https://zeta-ai.io'); } catch (err) { console.warn('[Zeta Fullscreen]', err); }
+      return;
+    }
     try {
       const active = document.fullscreenElement || document.webkitFullscreenElement;
       if (active) {
